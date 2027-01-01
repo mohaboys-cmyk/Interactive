@@ -1,0 +1,305 @@
+import { initializeApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+  deleteDoc,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import type {
+  AttachmentMeta,
+  Conversation,
+  LinkedDevice,
+  Message,
+  UserPreferences,
+  UserProfile,
+} from '../types';
+
+const app = initializeApp(firebaseConfig);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export async function testConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+void testConnection();
+
+// Sanitize strings strictly against firebase-blueprint.json bounds
+function clamp(value: string | undefined, max: number, fallback = ''): string {
+  const v = (value ?? fallback).trim();
+  return v.slice(0, max);
+}
+
+function safeId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return cleaned || `id_${Date.now()}`;
+}
+
+export async function syncUserProfileToFirestore(
+  profile: UserProfile,
+  preferences: UserPreferences
+): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+  const uid = safeId(fbUser.uid);
+
+  const pubPath = `users/${uid}/public/profile`;
+  try {
+    await setDoc(
+      doc(db, 'users', uid, 'public', 'profile'),
+      {
+        userId: uid,
+        name: clamp(profile.name, 64, 'Member'),
+        avatarUrl: clamp(profile.avatarUrl, 512),
+        language: clamp(profile.language, 10, 'en'),
+        bio: clamp(profile.bio, 140),
+        online: true,
+        lastSeen: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, pubPath);
+  }
+
+  const privPath = `users/${uid}/private/info`;
+  try {
+    await setDoc(
+      doc(db, 'users', uid, 'private', 'info'),
+      {
+        userId: uid,
+        email: clamp(fbUser.email || profile.email, 120, 'user@interactive.global'),
+        phone: clamp(profile.phone || 'Not set', 32, 'Not set'),
+        countryCode: clamp(profile.countryCode || '+1', 8, '+1'),
+        preferences,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, privPath);
+  }
+}
+
+export async function syncPreferencesToFirestore(preferences: UserPreferences): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+  const uid = safeId(fbUser.uid);
+  const path = `users/${uid}/private/info`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'private', 'info'), {
+      preferences,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncDeviceToFirestore(device: LinkedDevice): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+  const uid = safeId(fbUser.uid);
+  const did = safeId(device.id);
+  const path = `users/${uid}/devices/${did}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'devices', did), {
+      deviceId: did,
+      userId: uid,
+      name: clamp(device.name, 80, 'Browser Session'),
+      platform: device.platform,
+      location: clamp(device.location, 80, 'Synced online'),
+      lastActive: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteDeviceFromFirestore(deviceId: string): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+  const uid = safeId(fbUser.uid);
+  const did = safeId(deviceId);
+  const path = `users/${uid}/devices/${did}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'devices', did));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function syncConversationToFirestore(conv: Conversation, ownerName: string, ownerAvatar = ''): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+  const uid = safeId(fbUser.uid);
+  const cid = safeId(conv.id);
+  const path = `conversations/${cid}`;
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'conversations', cid), {
+      id: cid,
+      type: conv.type,
+      title: clamp(conv.title, 80, 'Conversation'),
+      description: clamp(conv.description, 240),
+      avatarUrl: clamp(conv.avatarUrl, 512),
+      ownerId: uid,
+      maxMembers: Math.min(Math.max(conv.maxMembers || 500, 2), 500),
+      memberCount: Math.min(Math.max(conv.memberIds?.length || 1, 1), 500),
+      disappearing: conv.disappearing || 'off',
+      encrypted: Boolean(conv.encrypted),
+      autoTranslate: Boolean(conv.autoTranslate),
+      defaultTargetLang: clamp(conv.defaultTargetLang, 10, 'en'),
+      pinned: Boolean(conv.pinned),
+      lastMessageText: clamp(conv.lastMessage?.text, 200),
+      lastMessageSender: clamp(conv.lastMessage?.senderName, 64),
+      lastMessageAt: serverTimestamp(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'conversations', cid, 'members', uid), {
+      userId: uid,
+      role: 'owner',
+      name: clamp(ownerName, 64, 'Owner'),
+      avatarUrl: clamp(ownerAvatar, 512),
+      joinedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'users', uid, 'memberships', cid), {
+      conversationId: cid,
+      userId: uid,
+      type: conv.type,
+      title: clamp(conv.title, 80, 'Conversation'),
+      avatarUrl: clamp(conv.avatarUrl, 512),
+      memberCount: Math.min(Math.max(conv.memberIds?.length || 1, 1), 500),
+      maxMembers: Math.min(Math.max(conv.maxMembers || 500, 2), 500),
+      disappearing: conv.disappearing || 'off',
+      pinned: Boolean(conv.pinned),
+      unreadCount: 0,
+      lastMessageText: clamp(conv.lastMessage?.text, 200),
+      lastMessageAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncMessageToFirestore(msg: Message): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+  const uid = safeId(fbUser.uid);
+  const cid = safeId(msg.conversationId);
+  const mid = safeId(msg.id);
+  const path = `conversations/${cid}/messages/${mid}`;
+  try {
+    await setDoc(doc(db, 'conversations', cid, 'messages', mid), {
+      id: mid,
+      conversationId: cid,
+      senderId: uid,
+      senderName: clamp(msg.senderName, 64, 'Member'),
+      senderAvatar: clamp(msg.senderAvatar, 512),
+      type: msg.type,
+      text: clamp(msg.text, 8000),
+      ...(msg.ciphertext ? { ciphertext: clamp(msg.ciphertext, 16000) } : {}),
+      ...(msg.iv ? { iv: clamp(msg.iv, 64) } : {}),
+      encrypted: Boolean(msg.encrypted),
+      ...(msg.transcript ? { transcript: clamp(msg.transcript, 8000) } : {}),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function syncVaultFileToFirestore(
+  att: AttachmentMeta,
+  conversationTitle = 'Cloud Vault'
+): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+  const uid = safeId(fbUser.uid);
+  const fid = safeId(att.id);
+  const path = `users/${uid}/vault/${fid}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'vault', fid), {
+      id: fid,
+      userId: uid,
+      name: clamp(att.name, 160, 'file'),
+      mimeType: clamp(att.mimeType, 120, 'application/octet-stream'),
+      size: Math.min(Math.max(Math.round(att.size), 0), 2147483648),
+      url: clamp(att.url, 512),
+      conversationId: clamp(att.conversationId, 128),
+      conversationTitle: clamp(conversationTitle, 80),
+      uploadedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}

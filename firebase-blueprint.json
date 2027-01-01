@@ -1,0 +1,179 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Publicly visible user profile without PII (no email or phone).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "language": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "bio": { "type": "string", "maxLength": 140 },
+        "online": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "language", "online", "lastSeen", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private user PII and synced preferences, accessible strictly by owner.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "countryCode": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "preferences": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "phone", "countryCode", "preferences", "updatedAt"]
+    },
+    "LinkedDevice": {
+      "title": "LinkedDevice",
+      "description": "A user device session synced to their account.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "platform": { "type": "string", "enum": ["iOS", "Android", "macOS", "Windows", "Web"] },
+        "location": { "type": "string", "maxLength": 80 },
+        "lastActive": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "userId", "name", "platform", "lastActive"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Per-user conversation index for secure list queries.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["direct", "group"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "memberCount": { "type": "integer" },
+        "maxMembers": { "type": "integer" },
+        "disappearing": { "type": "string", "enum": ["off", "30s", "5m", "1h", "24h", "7d"] },
+        "pinned": { "type": "boolean" },
+        "unreadCount": { "type": "integer" },
+        "lastMessageText": { "type": "string", "maxLength": 200 },
+        "lastMessageAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "userId", "type", "title", "memberCount", "maxMembers", "disappearing", "pinned", "unreadCount", "lastMessageAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct or group chat metadata (members stored in subcollection up to 500).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["direct", "group"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "maxMembers": { "type": "integer" },
+        "memberCount": { "type": "integer" },
+        "disappearing": { "type": "string", "enum": ["off", "30s", "5m", "1h", "24h", "7d"] },
+        "encrypted": { "type": "boolean" },
+        "autoTranslate": { "type": "boolean" },
+        "defaultTargetLang": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "pinned": { "type": "boolean" },
+        "lastMessageText": { "type": "string", "maxLength": 200 },
+        "lastMessageSender": { "type": "string", "maxLength": 64 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "title", "ownerId", "maxMembers", "memberCount", "disappearing", "encrypted", "autoTranslate", "defaultTargetLang", "createdAt", "updatedAt"]
+    },
+    "ConversationMember": {
+      "title": "ConversationMember",
+      "description": "Membership record acting as the Master Gate for conversation access.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "name", "joinedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Encrypted chat message inside a conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "senderAvatar": { "type": "string", "maxLength": 512 },
+        "type": { "type": "string", "enum": ["text", "voice", "file", "image", "location", "system", "call"] },
+        "text": { "type": "string", "maxLength": 8000 },
+        "ciphertext": { "type": "string", "maxLength": 16000 },
+        "iv": { "type": "string", "maxLength": 64 },
+        "encrypted": { "type": "boolean" },
+        "transcript": { "type": "string", "maxLength": 8000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "senderId", "senderName", "type", "text", "encrypted", "createdAt"]
+    },
+    "VaultFile": {
+      "title": "VaultFile",
+      "description": "Cloud media vault metadata synced across a user's devices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "size": { "type": "integer" },
+        "url": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "conversationTitle": { "type": "string", "maxLength": 80 },
+        "uploadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "name", "mimeType", "size", "url", "uploadedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/public/{docId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public profile information without PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private PII (email, phone, preferences) strictly limited to owner."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/LinkedDevice" },
+      "description": "Synced linked devices strictly limited to owner."
+    },
+    "/users/{userId}/memberships/{conversationId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "Per-user conversation index for safe list queries."
+    },
+    "/users/{userId}/vault/{fileId}": {
+      "schema": { "$ref": "#/entities/VaultFile" },
+      "description": "Per-user cloud media vault metadata."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Conversation metadata documents."
+    },
+    "/conversations/{conversationId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/ConversationMember" },
+      "description": "Conversation membership subcollection (Master Gate)."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages belonging to a conversation, gated by membership."
+    }
+  }
+}
