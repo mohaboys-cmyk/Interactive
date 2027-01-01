@@ -5,11 +5,13 @@ import { DISAPPEARING_OPTIONS, type DisappearingOption, type UserProfile } from 
 
 export function NewChatModal({
   contacts,
+  initialTab = 'direct',
   onClose,
   onCreateDirect,
   onCreateGroup,
 }: {
   contacts: UserProfile[];
+  initialTab?: 'direct' | 'group';
   onClose: () => void;
   onCreateDirect: (contact: UserProfile) => void;
   onCreateGroup: (payload: {
@@ -19,7 +21,7 @@ export function NewChatModal({
     disappearing: DisappearingOption;
   }) => void;
 }) {
-  const [tab, setTab] = useState<'direct' | 'group'>('direct');
+  const [tab, setTab] = useState<'direct' | 'group'>(initialTab);
   const [search, setSearch] = useState('');
   const [groupTitle, setGroupTitle] = useState('');
   const [groupDesc, setGroupDesc] = useState('');
@@ -35,7 +37,11 @@ export function NewChatModal({
   );
 
   const toggleMember = (id: string) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 499) return prev; // Max 500 members total including creator
+      return [...prev, id];
+    });
   };
 
   return (
@@ -83,7 +89,7 @@ export function NewChatModal({
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              <span>Group (up to 500)</span>
+              <span>Group (3–500)</span>
             </button>
           </div>
 
@@ -93,7 +99,7 @@ export function NewChatModal({
                 type="text"
                 value={groupTitle}
                 onChange={(e) => setGroupTitle(e.target.value)}
-                placeholder="Group name (e.g., Remote Engineering Team)"
+                placeholder="Group name (e.g., Ummah Study Circle)"
                 className="w-full h-10 px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/40"
               />
               <div className="flex gap-2">
@@ -171,12 +177,19 @@ export function NewChatModal({
 
         {tab === 'group' && (
           <div className="p-4 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
-            <span className="text-xs text-[var(--text-muted)] tabular-nums">
-              {selectedIds.length + 1} / 500 members selected
-            </span>
+            <div className="min-w-0">
+              <span className="block text-xs text-[var(--text-muted)] tabular-nums">
+                {selectedIds.length + 1} / 500 members
+              </span>
+              {selectedIds.length < 2 && (
+                <span className="block text-[11px] text-amber-600 dark:text-amber-400">
+                  Select {2 - selectedIds.length} more member{2 - selectedIds.length === 1 ? '' : 's'} (min 3 total)
+                </span>
+              )}
+            </div>
             <button
               type="button"
-              disabled={!groupTitle.trim()}
+              disabled={!groupTitle.trim() || selectedIds.length < 2}
               onClick={() =>
                 onCreateGroup({
                   title: groupTitle.trim(),

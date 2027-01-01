@@ -30,6 +30,12 @@ import {
   Users,
   Smile,
   PhoneCall,
+  Camera,
+  CircleDashed,
+  Heart,
+  Eye,
+  UserPlus,
+  Type,
 } from 'lucide-react';
 import { Logo } from './components/Logo';
 import { Avatar } from './components/Avatar';
@@ -41,6 +47,12 @@ import { NewChatModal } from './components/NewChatModal';
 import { VaultView } from './components/VaultView';
 import { SettingsView } from './components/SettingsView';
 import { ChatInfoDrawer } from './components/ChatInfoDrawer';
+import { CameraModal, type CameraCaptureResult } from './components/CameraModal';
+import { StoriesBar } from './components/StoriesBar';
+import { StoryComposerModal } from './components/StoryComposerModal';
+import { StoryViewer } from './components/StoryViewer';
+import { ProfileView } from './components/ProfileView';
+import { ContactsSyncModal } from './components/ContactsSyncModal';
 import { apiFetch, buildWsUrl, getStoredToken, setStoredToken, uploadFileSmart } from './lib/api';
 import { encryptMessageText } from './lib/crypto';
 import { signOut as firebaseSignOut } from 'firebase/auth';
@@ -62,11 +74,12 @@ import {
   type DisappearingOption,
   type LinkedDevice,
   type Message,
+  type StoryGroup,
   type UserPreferences,
   type UserProfile,
 } from './types';
 
-type NavSection = 'chats' | 'calls' | 'vault' | 'settings';
+type NavSection = 'updates' | 'calls' | 'groups' | 'chats' | 'you' | 'vault' | 'settings';
 
 const DEFAULT_PREFS: UserPreferences = {
   darkMode: false,
@@ -104,6 +117,12 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ name: string; pct: number } | null>(null);
   const [showNewChat, setShowNewChat] = useState(false);
+  const [newChatInitialTab, setNewChatInitialTab] = useState<'direct' | 'group'>('direct');
+  const [showCamera, setShowCamera] = useState(false);
+  const [showStoryComposer, setShowStoryComposer] = useState(false);
+  const [showContactsSync, setShowContactsSync] = useState(false);
+  const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
+  const [activeStoryGroupIdx, setActiveStoryGroupIdx] = useState<number | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [showTimerMenu, setShowTimerMenu] = useState(false);
   const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
@@ -189,13 +208,24 @@ export default function App() {
     void boot();
   }, []);
 
+  const refreshStories = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ groups: StoryGroup[] }>('/api/stories');
+      setStoryGroups(res.groups);
+    } catch {
+      // ignore transient story fetch errors
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(async () => {
-    const [convRes, contactRes] = await Promise.all([
+    const [convRes, contactRes, storyRes] = await Promise.all([
       apiFetch<{ conversations: Conversation[] }>('/api/conversations'),
       apiFetch<{ contacts: UserProfile[] }>('/api/contacts'),
+      apiFetch<{ groups: StoryGroup[] }>('/api/stories').catch(() => ({ groups: [] as StoryGroup[] })),
     ]);
     setConversations(convRes.conversations);
     setContacts(contactRes.contacts);
+    setStoryGroups(storyRes.groups);
     if (!activeConvIdRef.current && convRes.conversations.length > 0) {
       setActiveConvId(convRes.conversations[0].id);
     }
@@ -277,7 +307,14 @@ export default function App() {
                   ...c,
                   updatedAt: msg.createdAt,
                   lastMessage: {
-                    text: msg.type === 'voice' ? 'Voice message' : msg.type === 'location' ? 'Live location' : msg.text || msg.attachment?.name || 'Attachment',
+                    text:
+                      msg.type === 'voice'
+                        ? 'Voice message'
+                        : msg.type === 'video'
+                        ? msg.text || 'Video message'
+                        : msg.type === 'location'
+                        ? 'Live location'
+                        : msg.text || msg.attachment?.name || 'Attachment',
                     senderName: msg.senderName,
                     type: msg.type,
                     createdAt: msg.createdAt,
@@ -355,6 +392,11 @@ export default function App() {
             return;
           }
 
+          if (event === 'story:new' || event === 'story:deleted') {
+            void refreshStories();
+            return;
+          }
+
           if (event === 'preferences:updated') {
             if (payload.preferences) setPreferences(payload.preferences as UserPreferences);
             if (payload.user) setUser(payload.user as UserProfile);
@@ -412,7 +454,7 @@ export default function App() {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       wsRef.current?.close();
     };
-  }, [user, loadWorkspaceData, showToast]);
+  }, [user, loadWorkspaceData, refreshStories, showToast]);
 
   // Derived active conversation & enriched contacts
   const contactsWithPresence = useMemo(
@@ -504,20 +546,52 @@ export default function App() {
         onProgress: (pct) => setUploadProgress({ name: file.name, pct }),
       });
       const isImg = att.mimeType.startsWith('image/');
+      const isVid = att.mimeType.startsWith('video/');
       if (auth.currentUser?.emailVerified) {
         void syncVaultFileToFirestore(att, activeConv.title).catch(() => {});
       }
       await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
         method: 'POST',
         body: JSON.stringify({
-          type: isImg ? 'image' : 'file',
-          text: isImg ? '' : att.name,
+          type: isImg ? 'image' : isVid ? 'video' : 'file',
+          text: isImg || isVid ? '' : att.name,
           attachmentId: att.id,
         }),
       });
       showToast(`Sent ${file.name} (${formatBytes(file.size)})`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'File upload failed.');
+    } finally {
+      setUploadProgress(null);
+    }
+  };
+
+  const handleCameraCaptureToChat = async (res: CameraCaptureResult) => {
+    setShowCamera(false);
+    if (!activeConv) return;
+    setUploadProgress({ name: res.name, pct: 0 });
+    try {
+      const att = await uploadFileSmart(res.blob, {
+        name: res.name,
+        mimeType: res.mimeType,
+        conversationId: activeConv.id,
+        durationSec: res.durationSec,
+        onProgress: (pct) => setUploadProgress({ name: res.name, pct }),
+      });
+      if (auth.currentUser?.emailVerified) {
+        void syncVaultFileToFirestore(att, activeConv.title).catch(() => {});
+      }
+      await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          type: res.kind,
+          text: res.caption || '',
+          attachmentId: att.id,
+        }),
+      });
+      showToast(`Sent captured ${res.kind}.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to send captured media.');
     } finally {
       setUploadProgress(null);
     }
@@ -786,7 +860,7 @@ export default function App() {
       setActiveConvId(res.conversation.id);
       setSection('chats');
       setMobileShowThread(true);
-      showToast(`Created encrypted group "${payload.title}" (up to 500 members).`);
+      showToast(`Created encrypted group "${payload.title}" in Ummah Lounge (3–500 members).`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not create group.');
     }
@@ -836,7 +910,15 @@ export default function App() {
     }
   };
 
-  const handleUpdateProfile = async (patch: { name?: string; bio?: string; language?: string }) => {
+  const handleUpdateProfile = async (patch: {
+    name?: string;
+    bio?: string;
+    language?: string;
+    avatarUrl?: string;
+    phone?: string;
+    countryCode?: string;
+    email?: string;
+  }) => {
     try {
       const res = await apiFetch<{ user: UserProfile; preferences: UserPreferences }>('/api/profile', {
         method: 'PATCH',
@@ -850,6 +932,80 @@ export default function App() {
       showToast('Profile synced across all devices.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save profile.');
+    }
+  };
+
+  const handleMarkStoryViewed = (storyId: string) => {
+    setStoryGroups((prev) =>
+      prev.map((g) => {
+        const items = g.items.map((it) =>
+          it.id === storyId && user && !it.viewedBy.includes(user.id)
+            ? { ...it, viewedBy: [...it.viewedBy, user.id] }
+            : it
+        );
+        const hasUnviewed = !g.isMine && Boolean(user) && items.some((it) => !it.viewedBy.includes(user!.id));
+        return { ...g, items, hasUnviewed };
+      })
+    );
+    void apiFetch(`/api/stories/${storyId}/view`, { method: 'POST' }).catch(() => {});
+  };
+
+  const handleToggleStoryLike = async (storyId: string) => {
+    try {
+      const res = await apiFetch<{ likes: string[] }>(`/api/stories/${storyId}/like`, { method: 'POST' });
+      setStoryGroups((prev) =>
+        prev.map((g) => ({
+          ...g,
+          items: g.items.map((it) => (it.id === storyId ? { ...it, likes: res.likes } : it)),
+        }))
+      );
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDeleteStory = async (storyId: string) => {
+    try {
+      await apiFetch(`/api/stories/${storyId}`, { method: 'DELETE' });
+      await refreshStories();
+      showToast('24-hour status deleted.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete status.');
+    }
+  };
+
+  const handleReplyToStory = async (authorId: string, authorName: string, text: string) => {
+    setActiveStoryGroupIdx(null);
+    try {
+      const res = await apiFetch<{ conversation: Conversation }>('/api/conversations', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'direct', title: authorName, memberIds: [authorId] }),
+      });
+      await apiFetch(`/api/conversations/${res.conversation.id}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ type: 'text', text }),
+      });
+      await loadWorkspaceData();
+      setActiveConvId(res.conversation.id);
+      setSection('chats');
+      setMobileShowThread(true);
+      showToast(`Replied to ${authorName.split(' ')[0]}'s story.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not send story reply.');
+    }
+  };
+
+  const handleCallContactUser = async (contact: UserProfile) => {
+    setShowContactsSync(false);
+    try {
+      const res = await apiFetch<{ conversation: Conversation }>('/api/conversations', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'direct', title: contact.name, memberIds: [contact.id] }),
+      });
+      await loadWorkspaceData();
+      handleStartCall(res.conversation, 'voice');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not start call.');
     }
   };
 
@@ -928,16 +1084,33 @@ export default function App() {
   }
 
   const totalUnread = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+  const groupConversations = conversations.filter((c) => c.type === 'group');
+  const unviewedStoriesCount = storyGroups.filter((g) => g.hasUnviewed).length;
   const currentLangLabel =
     SUPPORTED_LANGUAGES.find((l) => l.code === (activeConv?.defaultTargetLang || preferences.language))?.label ||
     'English';
 
-  const navItems: Array<{ id: NavSection; label: string; icon: typeof MessageSquare; badge?: number }> = [
-    { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnread },
+  const desktopNavItems: Array<{ id: NavSection; label: string; icon: typeof MessageSquare; badge?: number }> = [
+    { id: 'updates', label: 'Updates', icon: CircleDashed, badge: unviewedStoriesCount },
     { id: 'calls', label: 'Calls', icon: Phone },
+    { id: 'groups', label: 'Ummah Lounge', icon: Users },
+    { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnread },
     { id: 'vault', label: 'Vault', icon: Cloud },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
+
+  const mobileNavItems: Array<{ id: NavSection; label: string; icon: typeof MessageSquare; badge?: number; isAvatar?: boolean }> = [
+    { id: 'updates', label: 'Updates', icon: CircleDashed, badge: unviewedStoriesCount },
+    { id: 'calls', label: 'Calls', icon: Phone },
+    { id: 'groups', label: 'Ummah Lounge', icon: Users },
+    { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnread },
+    { id: 'you', label: 'You', icon: Settings, isAvatar: true },
+  ];
+
+  const openNewChatModal = (tab: 'direct' | 'group' = 'direct') => {
+    setNewChatInitialTab(tab);
+    setShowNewChat(true);
+  };
 
   const isMobileThreadOpen = section === 'chats' && mobileShowThread && Boolean(activeConv);
 
@@ -956,7 +1129,7 @@ export default function App() {
           </button>
 
           <nav className="flex flex-col items-center gap-1.5" aria-label="Primary navigation">
-            {navItems.map((item) => {
+            {desktopNavItems.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
               return (
@@ -995,9 +1168,10 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => setSection('settings')}
-            aria-label="Account settings"
-            className="cursor-pointer"
+            onClick={() => setSection('you')}
+            aria-label="User profile"
+            title="You (Profile)"
+            className={`cursor-pointer rounded-full p-0.5 transition ${section === 'you' ? 'ring-2 ring-[var(--accent-green)]' : ''}`}
           >
             <Avatar name={user.name} src={user.avatarUrl} size={36} online />
           </button>
@@ -1037,7 +1211,16 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowNewChat(true)}
+                    onClick={() => setShowContactsSync(true)}
+                    title="Sync contacts & invite"
+                    aria-label="Sync contacts"
+                    className="w-9 h-9 rounded-xl hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openNewChatModal('direct')}
                     className="h-9 px-3 rounded-xl accent-gradient-bg text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
@@ -1080,13 +1263,24 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Instagram-style 24h Stories Strip */}
+              <div className="border-b border-[var(--border-hairline)] shrink-0">
+                <StoriesBar
+                  user={user}
+                  groups={storyGroups}
+                  compact
+                  onOpenComposer={() => setShowStoryComposer(true)}
+                  onOpenGroup={(idx) => setActiveStoryGroupIdx(idx)}
+                />
+              </div>
+
               {/* Conversation Rows */}
               <div className="flex-1 overflow-y-auto px-2 pb-20 lg:pb-3 space-y-0.5">
                 {filteredConversations.length === 0 ? (
                   <div className="py-14 px-4 text-center">
                     <p className="text-sm font-medium text-[var(--text-primary)]">No conversations yet</p>
                     <p className="text-xs text-[var(--text-muted)] mt-1">
-                      Tap New to message a contact or start a group with up to 500 members.
+                      Tap New to message a contact or start a group in Ummah Lounge (3–500 members).
                     </p>
                   </div>
                 ) : (
@@ -1336,6 +1530,17 @@ export default function App() {
                                       </div>
                                     )}
 
+                                    {msg.type === 'video' && msg.attachment && (
+                                      <div className="rounded-xl overflow-hidden -mx-1 -mt-0.5 max-w-sm bg-black">
+                                        <video
+                                          src={msg.attachment.url}
+                                          controls
+                                          playsInline
+                                          className="w-full max-h-[280px] object-contain"
+                                        />
+                                      </div>
+                                    )}
+
                                     {msg.type === 'file' && msg.attachment && (
                                       <a
                                         href={msg.attachment.url}
@@ -1536,6 +1741,15 @@ export default function App() {
                         </label>
                         <button
                           type="button"
+                          onClick={() => setShowCamera(true)}
+                          title="Snap photo or record video"
+                          aria-label="Open camera"
+                          className="w-10 h-10 rounded-xl hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent-green)] cursor-pointer transition-colors"
+                        >
+                          <Camera className="w-[19px] h-[19px]" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={handleShareLocation}
                           title="Share live location"
                           aria-label="Share live location"
@@ -1625,7 +1839,7 @@ export default function App() {
                   </p>
                   <button
                     type="button"
-                    onClick={() => setShowNewChat(true)}
+                    onClick={() => openNewChatModal('direct')}
                     className="mt-5 h-11 px-5 rounded-xl accent-gradient-bg text-white text-sm font-semibold cursor-pointer"
                   >
                     Start new chat or group
@@ -1634,6 +1848,233 @@ export default function App() {
               )}
             </main>
           </>
+        )}
+
+        {section === 'updates' && (
+          <div className="flex-1 h-full overflow-y-auto bg-[var(--bg-canvas)] px-4 py-6 sm:px-8 lg:px-10 pb-24 lg:pb-10">
+            <div className="max-w-4xl mx-auto space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+                    Updates
+                  </h1>
+                  <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                    Share photos, videos, and text status updates that automatically disappear after 24 hours.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowStoryComposer(true)}
+                    className="h-10 px-4 rounded-xl accent-gradient-bg text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>Add Status</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Instagram-style Story Rings Row */}
+              <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4">
+                <StoriesBar
+                  user={user}
+                  groups={storyGroups}
+                  onOpenComposer={() => setShowStoryComposer(true)}
+                  onOpenGroup={(idx) => setActiveStoryGroupIdx(idx)}
+                />
+              </div>
+
+              {/* Active 24h Status Cards Grid */}
+              <div className="space-y-3">
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  Recent 24-hour statuses
+                </h2>
+                {storyGroups.length === 0 ? (
+                  <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-10 text-center space-y-3">
+                    <CircleDashed className="w-9 h-9 mx-auto text-[var(--accent-green)]" />
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">No active status updates yet</p>
+                    <p className="text-xs text-[var(--text-muted)] max-w-xs mx-auto">
+                      Snap a photo, record a video from your camera, or share a colorful text status.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowStoryComposer(true)}
+                      className="h-10 px-4 rounded-xl bg-[var(--accent-green-soft)] text-[var(--accent-green)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Type className="w-3.5 h-3.5" />
+                      <span>Create your first status</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+                    {storyGroups.map((group, idx) => {
+                      const latest = group.items[group.items.length - 1];
+                      return (
+                        <button
+                          key={group.userId}
+                          type="button"
+                          onClick={() => setActiveStoryGroupIdx(idx)}
+                          className="group relative aspect-[9/14] rounded-2xl overflow-hidden bg-[#0a1419] border border-[var(--border-hairline)] text-left cursor-pointer shadow-xs hover:shadow-md transition-shadow"
+                        >
+                          {latest.type === 'text' ? (
+                            <div
+                              className="absolute inset-0 flex items-center justify-center p-4 text-center"
+                              style={{ background: latest.bgGradient || 'linear-gradient(155deg, #047857 0%, #0d9488 48%, #0369a1 100%)' }}
+                            >
+                              <p className="text-white text-sm font-bold leading-snug line-clamp-5">{latest.text}</p>
+                            </div>
+                          ) : latest.type === 'video' ? (
+                            <video
+                              src={latest.mediaUrl}
+                              muted
+                              playsInline
+                              className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          ) : (
+                            <img
+                              src={latest.mediaUrl}
+                              alt={latest.text || group.userName}
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          )}
+
+                          <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/75 pointer-events-none" />
+
+                          {/* Top author ring */}
+                          <div className="absolute top-3 left-3 flex items-center gap-2 right-3">
+                            <div
+                              className="rounded-full p-[2px] shrink-0"
+                              style={{
+                                background: group.hasUnviewed
+                                  ? 'linear-gradient(45deg, #059669 0%, #06b6d4 48%, #ec4899 100%)'
+                                  : 'rgba(255,255,255,0.55)',
+                              }}
+                            >
+                              <Avatar name={group.userName} src={group.userAvatar} size={30} />
+                            </div>
+                          </div>
+
+                          {/* Bottom label */}
+                          <div className="absolute bottom-3 left-3 right-3 text-white">
+                            <p className="text-xs font-semibold truncate">{group.isMine ? 'Your story' : group.userName}</p>
+                            <div className="flex items-center gap-2 text-[10.5px] text-white/80 mt-0.5 font-mono">
+                              <span>{formatRelativeTime(latest.createdAt)}</span>
+                              {group.isMine && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Eye className="w-3 h-3" /> {latest.viewedBy.length}
+                                  <Heart className="w-3 h-3 ml-1" /> {latest.likes.length}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {section === 'groups' && (
+          <div className="flex-1 h-full overflow-y-auto bg-[var(--bg-canvas)] px-4 py-6 sm:px-8 lg:px-10 pb-24 lg:pb-10">
+            <div className="max-w-4xl mx-auto space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+                    Ummah Lounge
+                  </h1>
+                  <p className="mt-1 text-sm text-[var(--text-secondary)] max-w-2xl leading-relaxed">
+                    Real-time Islamic discussion open to signed-in members. For private 1-on-1 chat, add someone as a Brother or Sister first.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowContactsSync(true)}
+                    className="h-10 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-surface-muted)]"
+                  >
+                    <UserPlus className="w-4 h-4 text-[var(--accent-green)]" />
+                    <span>Sync Contacts</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openNewChatModal('group')}
+                    className="h-10 px-4 rounded-xl accent-gradient-bg text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Create Group</span>
+                  </button>
+                </div>
+              </div>
+
+              {groupConversations.length === 0 ? (
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-12 text-center space-y-3">
+                  <Users className="w-10 h-10 mx-auto text-[var(--accent-blue)]" />
+                  <h2 className="font-display text-base font-bold text-[var(--text-primary)]">No groups in Ummah Lounge yet</h2>
+                  <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
+                    Create an encrypted group chat with 3 to 500 members for real-time Islamic discussion.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openNewChatModal('group')}
+                    className="h-10 px-5 rounded-xl accent-gradient-bg text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Create your first group</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="grid sm:grid-cols-2 gap-3.5">
+                  {groupConversations.map((c) => (
+                    <div
+                      key={c.id}
+                      className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex flex-col justify-between gap-4"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <Avatar name={c.title} src={c.avatarUrl} size={48} />
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-[15px] font-bold text-[var(--text-primary)] truncate">{c.title}</h3>
+                          <p className="text-xs text-[var(--text-muted)] mt-0.5 line-clamp-2">
+                            {c.description || 'End-to-end encrypted group conversation'}
+                          </p>
+                          <p className="text-[11px] font-mono text-[var(--accent-green)] mt-1.5">
+                            {c.memberIds.length} / {c.maxMembers} members
+                            {c.disappearing !== 'off' ? ` · Auto-delete ${c.disappearing}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 pt-3 border-t border-[var(--border-hairline)]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveConvId(c.id);
+                            setSection('chats');
+                            setMobileShowThread(true);
+                          }}
+                          className="flex-1 h-9 px-3 rounded-xl accent-gradient-bg text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          <span>Open Chat</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStartCall(c, 'video')}
+                          aria-label={`Start video call in ${c.title}`}
+                          className="h-9 px-3 rounded-xl bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          <span>Call</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         )}
 
         {section === 'calls' && (
@@ -1711,6 +2152,24 @@ export default function App() {
           </div>
         )}
 
+        {section === 'you' && (
+          <ProfileView
+            user={user}
+            preferences={preferences}
+            deviceCount={devices.length}
+            groupCount={groupConversations.length}
+            onUpdateProfile={handleUpdateProfile}
+            onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
+            onOpenSearch={() => setSection('chats')}
+            onOpenStatusComposer={() => setShowStoryComposer(true)}
+            onOpenContactsSync={() => setShowContactsSync(true)}
+            onOpenNewGroup={() => openNewChatModal('group')}
+            onNavigate={(dest) => setSection(dest)}
+            onLogout={() => void handleLogout()}
+            onToast={showToast}
+          />
+        )}
+
         {section === 'vault' && <VaultView onToast={showToast} />}
 
         {section === 'settings' && (
@@ -1727,13 +2186,13 @@ export default function App() {
         )}
       </div>
 
-      {/* Mobile Fixed Bottom Navigation Bar (56px compact thumb zone) */}
+      {/* Mobile Fixed Bottom Navigation Bar (WhatsApp iOS 5-tab layout) */}
       {!isMobileThreadOpen && (
         <nav
           aria-label="Mobile navigation"
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[56px] pb-safe bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] grid grid-cols-4 items-center"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[60px] pb-safe bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] grid grid-cols-5 items-center"
         >
-          {navItems.map((item) => {
+          {mobileNavItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
             return (
@@ -1742,18 +2201,30 @@ export default function App() {
                 type="button"
                 onClick={() => setSection(item.id)}
                 className={`relative h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-                  active ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'
+                  active ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-muted)]'
                 }`}
               >
                 <div className="relative">
-                  <Icon className="w-5 h-5" />
+                  {item.isAvatar ? (
+                    <div
+                      className={`rounded-full p-[1.5px] ${
+                        active ? 'ring-[1.5px] ring-[var(--text-primary)]' : ''
+                      }`}
+                    >
+                      <Avatar name={user.name} src={user.avatarUrl} size={22} />
+                    </div>
+                  ) : (
+                    <Icon className="w-[21px] h-[21px]" />
+                  )}
                   {item.badge && item.badge > 0 ? (
-                    <span className="absolute -top-1 -right-2 min-w-[16px] h-[16px] px-1 rounded-full accent-gradient-bg text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-1 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--accent-green)] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
                       {item.badge > 99 ? '99+' : item.badge}
                     </span>
                   ) : null}
                 </div>
-                <span className="text-[10.5px] font-medium leading-none">{item.label}</span>
+                <span className="text-[9.5px] leading-[1.08] mt-0.5 text-center truncate max-w-full px-0.5">
+                  {item.label}
+                </span>
               </button>
             );
           })}
@@ -1764,9 +2235,53 @@ export default function App() {
       {showNewChat && (
         <NewChatModal
           contacts={contactsWithPresence}
+          initialTab={newChatInitialTab}
           onClose={() => setShowNewChat(false)}
           onCreateDirect={(c) => void handleCreateDirect(c)}
           onCreateGroup={(p) => void handleCreateGroup(p)}
+        />
+      )}
+
+      {showCamera && (
+        <CameraModal
+          initialMode="photo"
+          allowVideo
+          allowCaption
+          onCapture={(res) => void handleCameraCaptureToChat(res)}
+          onClose={() => setShowCamera(false)}
+        />
+      )}
+
+      {showStoryComposer && (
+        <StoryComposerModal
+          onCreated={() => void refreshStories()}
+          onClose={() => setShowStoryComposer(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {activeStoryGroupIdx !== null && storyGroups[activeStoryGroupIdx] && (
+        <StoryViewer
+          groups={storyGroups}
+          initialGroupIndex={activeStoryGroupIdx}
+          currentUserId={user.id}
+          onClose={() => setActiveStoryGroupIdx(null)}
+          onMarkViewed={handleMarkStoryViewed}
+          onToggleLike={(id) => void handleToggleStoryLike(id)}
+          onReply={(uid, uName, txt) => void handleReplyToStory(uid, uName, txt)}
+          onDeleteStory={(id) => void handleDeleteStory(id)}
+        />
+      )}
+
+      {showContactsSync && (
+        <ContactsSyncModal
+          onClose={() => setShowContactsSync(false)}
+          onMessageUser={(u) => {
+            setShowContactsSync(false);
+            void handleCreateDirect(u);
+          }}
+          onCallUser={(u) => void handleCallContactUser(u)}
+          onToast={showToast}
         />
       )}
 

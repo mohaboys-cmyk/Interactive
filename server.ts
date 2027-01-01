@@ -93,7 +93,7 @@ interface StoredMessage {
   senderId: string;
   senderName: string;
   senderAvatar: string;
-  type: 'text' | 'voice' | 'file' | 'image' | 'location' | 'system' | 'call';
+  type: 'text' | 'voice' | 'file' | 'image' | 'video' | 'location' | 'system' | 'call';
   text: string;
   originalLang?: string;
   ciphertext?: string;
@@ -141,12 +141,40 @@ interface StoredConversation {
   pinned?: boolean;
 }
 
+interface StoredStory {
+  id: string;
+  userId: string;
+  userName: string;
+  userAvatar: string;
+  type: 'text' | 'image' | 'video';
+  mediaUrl?: string;
+  mimeType?: string;
+  text?: string;
+  bgGradient?: string;
+  fontStyle?: 'sans' | 'display' | 'mono';
+  createdAt: number;
+  expiresAt: number;
+  viewedBy: string[];
+  likes: string[];
+  durationSec?: number;
+}
+
+interface StoredSyncedContact {
+  id: string;
+  name: string;
+  phone: string;
+  normalizedDigits: string;
+  inviteSentAt?: number;
+}
+
 interface Database {
   users: StoredUser[];
   sessions: StoredSession[];
   conversations: StoredConversation[];
   messages: StoredMessage[];
   attachments: StoredAttachment[];
+  stories?: StoredStory[];
+  syncedContacts?: Record<string, StoredSyncedContact[]>;
 }
 
 const DISAPPEARING_MS: Record<DisappearingOption, number | null> = {
@@ -294,21 +322,78 @@ function createInitialDb(): Database {
     conversations: [],
     messages: [],
     attachments: [],
+    stories: [],
+    syncedContacts: {},
   };
 }
 
 let db: Database;
 
+function ensureSeedStories(target: Database): void {
+  if (!target.stories) target.stories = [];
+  if (!target.syncedContacts) target.syncedContacts = {};
+  const now = Date.now();
+  const active = target.stories.filter((s) => s.expiresAt > now);
+  if (active.length > 0) return;
+
+  target.stories = [
+    {
+      id: 'st_seed_kenji',
+      userId: 'u_kenji',
+      userName: 'Kenji Tanaka',
+      userAvatar: '/src/assets/images/avatar_kenji_1798797578742.jpg',
+      type: 'text',
+      text: 'Morning sync from Tokyo ☕ Testing real-time encrypted group calls on interactive!',
+      bgGradient: 'linear-gradient(155deg, #047857 0%, #0d9488 48%, #0369a1 100%)',
+      fontStyle: 'display',
+      createdAt: now - 3_600_000 * 2,
+      expiresAt: now + 3_600_000 * 22,
+      viewedBy: [],
+      likes: ['u_amara'],
+    },
+    {
+      id: 'st_seed_sofia',
+      userId: 'u_sofia',
+      userName: 'Sofia Mendes',
+      userAvatar: '/src/assets/images/avatar_sofia_1798797580817.jpg',
+      type: 'image',
+      mediaUrl: '/src/assets/images/media_office_collab_1798797579682.jpg',
+      mimeType: 'image/jpeg',
+      text: 'Coastal studio session · Live screen sharing & 2 GB uploads flowing smoothly.',
+      createdAt: now - 3_600_000 * 4,
+      expiresAt: now + 3_600_000 * 20,
+      viewedBy: [],
+      likes: ['u_kenji', 'u_lukas'],
+    },
+    {
+      id: 'st_seed_amara',
+      userId: 'u_amara',
+      userName: 'Amara Okafor',
+      userAvatar: '/src/assets/images/avatar_amara_1798797580499.jpg',
+      type: 'text',
+      text: 'Shipping faster with end-to-end encrypted voice notes and live transcription 🌍',
+      bgGradient: 'linear-gradient(155deg, #f59e0b 0%, #ec4899 52%, #7c3aed 100%)',
+      fontStyle: 'sans',
+      createdAt: now - 3_600_000 * 6,
+      expiresAt: now + 3_600_000 * 18,
+      viewedBy: [],
+      likes: [],
+    },
+  ];
+}
+
 function loadDb(): Database {
   try {
     if (fs.existsSync(STORE_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf-8')) as Database;
+      ensureSeedStories(parsed);
       return parsed;
     }
   } catch (err) {
     console.error('Failed to read store.json, recreating initial store:', err);
   }
   const initial = createInitialDb();
+  ensureSeedStories(initial);
   saveDb(initial);
   return initial;
 }
@@ -356,8 +441,8 @@ function provisionStarterConversationsForUser(user: StoredUser): void {
     {
       id: groupId,
       type: 'group',
-      title: 'Global Product Studio',
-      description: 'Cross-timezone design & engineering room · Up to 500 members · End-to-end encrypted.',
+      title: 'Ummah Lounge',
+      description: 'Real-time Islamic discussion open to signed-in members. For private 1-on-1 chat, add someone as a Brother or Sister first.',
       avatarUrl: '/src/assets/images/media_office_collab_1798797579682.jpg',
       memberIds: [user.id, 'u_kenji', 'u_amara', 'u_sofia', 'u_lukas'],
       maxMembers: 500,
@@ -422,7 +507,7 @@ function provisionStarterConversationsForUser(user: StoredUser): void {
       senderName: 'Amara Okafor',
       senderAvatar: '/src/assets/images/avatar_amara_1798797580499.jpg',
       type: 'text',
-      text: 'Welcome to Global Product Studio! Our room supports up to 500 members with end-to-end encryption, live screen sharing, and chunked file transfers up to 2GB.',
+      text: 'Welcome to Ummah Lounge! Real-time Islamic discussion open to signed-in members. Group chats support 3 to 500 members. For private 1-on-1 chat, add someone as a Brother or Sister first.',
       originalLang: 'en',
       encrypted: true,
       createdAt: now - 3_900_000,
@@ -646,9 +731,22 @@ const chunkSessions = new Map<
   }
 >();
 
-// WebSocket hub
+// WebSocket hub (noServer so non-/ws upgrades such as Vite HMR are never aborted with 400)
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (req, socket, head) => {
+  try {
+    const pathname = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`).pathname;
+    if (pathname === '/ws') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    }
+  } catch {
+    socket.destroy();
+  }
+});
 
 interface ClientConn {
   ws: WebSocket;
@@ -825,6 +923,14 @@ setInterval(() => {
       messageId: m.id,
       conversationId: m.conversationId,
     });
+  }
+  if (db.stories) {
+    const expiredStories = db.stories.filter((s) => s.expiresAt <= now);
+    if (expiredStories.length > 0) {
+      const expSet = new Set(expiredStories.map((s) => s.id));
+      db.stories = db.stories.filter((s) => !expSet.has(s.id));
+      saveDb();
+    }
   }
 }, 5000);
 
@@ -1091,10 +1197,24 @@ app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
 
 app.patch('/api/profile', requireAuth, (req: AuthedRequest, res: Response) => {
   const user = req.authUser!;
-  const { name, bio, language, preferences } = req.body ?? {};
+  const { name, bio, language, avatarUrl, phone, countryCode, email, preferences } = req.body ?? {};
   if (typeof name === 'string' && name.trim().length >= 2) user.name = name.trim().slice(0, 64);
   if (typeof bio === 'string') user.bio = bio.trim().slice(0, 140);
   if (typeof language === 'string' && language.trim()) user.language = language.trim().slice(0, 10);
+  if (typeof avatarUrl === 'string' && avatarUrl.length <= 512) user.avatarUrl = avatarUrl.trim();
+  if (typeof phone === 'string') {
+    const cleanPhone = phone.trim().slice(0, 32);
+    if (cleanPhone.length === 0 || cleanPhone.replace(/[^\d]/g, '').length >= 6) {
+      user.phone = cleanPhone;
+    }
+  }
+  if (typeof countryCode === 'string') user.countryCode = countryCode.trim().slice(0, 8);
+  if (typeof email === 'string') {
+    const cleanEmail = email.trim().toLowerCase().slice(0, 120);
+    if (cleanEmail.length === 0 || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      user.email = cleanEmail;
+    }
+  }
   if (preferences && typeof preferences === 'object') {
     user.preferences = { ...user.preferences, ...preferences };
   }
@@ -1134,6 +1254,235 @@ app.get('/api/contacts', requireAuth, (req: AuthedRequest, res: Response) => {
     )
     .map((u) => toPublicUser(u, onlineSet));
   res.json({ contacts: list });
+});
+
+function matchPhoneDigits(a: string, b: string): boolean {
+  const da = a.replace(/[^\d]/g, '');
+  const dbDigits = b.replace(/[^\d]/g, '');
+  if (da.length < 6 || dbDigits.length < 6) return false;
+  if (da === dbDigits) return true;
+  const tail = Math.min(9, da.length, dbDigits.length);
+  return da.slice(-tail) === dbDigits.slice(-tail);
+}
+
+function hydrateSyncedContacts(userId: string, baseOrigin: string) {
+  const onlineSet = getOnlineUserIds();
+  const entries = db.syncedContacts?.[userId] || [];
+  const otherUsers = db.users.filter((u) => u.id !== userId);
+  const currentUser = db.users.find((u) => u.id === userId);
+  const refName = encodeURIComponent(currentUser?.name || 'A friend');
+
+  return entries.map((entry) => {
+    const matched = otherUsers.find((u) => u.phone && matchPhoneDigits(u.phone, entry.phone));
+    return {
+      ...entry,
+      matchedUser: matched ? toPublicUser(matched, onlineSet) : undefined,
+      inviteUrl: matched
+        ? undefined
+        : `${baseOrigin}/?invite=${encodeURIComponent(entry.id)}&phone=${encodeURIComponent(entry.phone)}&ref=${refName}`,
+    };
+  });
+}
+
+app.get('/api/contacts/synced', requireAuth, (req: AuthedRequest, res: Response) => {
+  const baseOrigin = `${req.protocol}://${req.get('host')}`;
+  const list = hydrateSyncedContacts(req.authUser!.id, baseOrigin);
+  res.json({
+    synced: list,
+    matched: list.filter((x) => Boolean(x.matchedUser)),
+    unregistered: list.filter((x) => !x.matchedUser),
+  });
+});
+
+app.post('/api/contacts/sync', requireAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.authUser!.id;
+  const rawContacts = Array.isArray(req.body?.contacts) ? req.body.contacts : [];
+  if (!db.syncedContacts) db.syncedContacts = {};
+  const existing = db.syncedContacts[uid] || [];
+  const byTail = new Map<string, StoredSyncedContact>();
+  for (const e of existing) byTail.set(e.normalizedDigits.slice(-9), e);
+
+  for (const c of rawContacts.slice(0, 500)) {
+    const phone = String(c?.phone || '').trim().slice(0, 32);
+    const digits = phone.replace(/[^\d]/g, '');
+    if (digits.length < 6) continue;
+    const key = digits.slice(-9);
+    const cleanName = String(c?.name || phone).trim().slice(0, 64);
+    const prev = byTail.get(key);
+    byTail.set(key, {
+      id: prev?.id || `sc_${crypto.randomBytes(5).toString('hex')}`,
+      name: cleanName || prev?.name || phone,
+      phone,
+      normalizedDigits: digits,
+      inviteSentAt: prev?.inviteSentAt,
+    });
+  }
+
+  db.syncedContacts[uid] = Array.from(byTail.values());
+  saveDb(db, true);
+
+  const baseOrigin = `${req.protocol}://${req.get('host')}`;
+  const list = hydrateSyncedContacts(uid, baseOrigin);
+  res.json({
+    synced: list,
+    matched: list.filter((x) => Boolean(x.matchedUser)),
+    unregistered: list.filter((x) => !x.matchedUser),
+  });
+});
+
+app.post('/api/contacts/invite', requireAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.authUser!.id;
+  const phone = String(req.body?.phone || '').trim().slice(0, 32);
+  const name = String(req.body?.name || '').trim().slice(0, 64);
+  const digits = phone.replace(/[^\d]/g, '');
+  if (digits.length < 6) {
+    res.status(400).json({ error: 'Valid phone number required.' });
+    return;
+  }
+  if (!db.syncedContacts) db.syncedContacts = {};
+  const existing = db.syncedContacts[uid] || [];
+  let entry = existing.find((e) => matchPhoneDigits(e.phone, phone));
+  if (!entry) {
+    entry = {
+      id: `sc_${crypto.randomBytes(5).toString('hex')}`,
+      name: name || phone,
+      phone,
+      normalizedDigits: digits,
+    };
+    existing.unshift(entry);
+    db.syncedContacts[uid] = existing;
+  }
+  entry.inviteSentAt = Date.now();
+  saveDb(db, true);
+
+  const baseOrigin = `${req.protocol}://${req.get('host')}`;
+  const inviteUrl = `${baseOrigin}/?invite=${encodeURIComponent(entry.id)}&phone=${encodeURIComponent(phone)}&ref=${encodeURIComponent(req.authUser!.name)}`;
+  const message = `${req.authUser!.name} invited you to chat, call, and share media securely on interactive. Register now: ${inviteUrl}`;
+  res.json({
+    inviteUrl,
+    message,
+    smsUri: `sms:${encodeURIComponent(phone)}?body=${encodeURIComponent(message)}`,
+    entry,
+  });
+});
+
+// ========================
+// 24-HOUR STATUS STORIES (Instagram Story style)
+// ========================
+function buildStoryGroups(currentUserId: string) {
+  const now = Date.now();
+  const active = (db.stories || []).filter((s) => s.expiresAt > now);
+  const grouped = new Map<string, StoredStory[]>();
+  for (const s of active) {
+    const arr = grouped.get(s.userId) || [];
+    arr.push(s);
+    grouped.set(s.userId, arr);
+  }
+  const groups = Array.from(grouped.entries()).map(([userId, items]) => {
+    const sorted = items.sort((a, b) => a.createdAt - b.createdAt);
+    const latest = sorted[sorted.length - 1];
+    const hasUnviewed = userId !== currentUserId && sorted.some((it) => !it.viewedBy.includes(currentUserId));
+    return {
+      userId,
+      userName: latest.userName,
+      userAvatar: latest.userAvatar,
+      isMine: userId === currentUserId,
+      hasUnviewed,
+      latestAt: latest.createdAt,
+      items: sorted,
+    };
+  });
+  return groups.sort((a, b) => {
+    if (a.isMine && !b.isMine) return -1;
+    if (!a.isMine && b.isMine) return 1;
+    if (a.hasUnviewed && !b.hasUnviewed) return -1;
+    if (!a.hasUnviewed && b.hasUnviewed) return 1;
+    return b.latestAt - a.latestAt;
+  });
+}
+
+app.get('/api/stories', requireAuth, (req: AuthedRequest, res: Response) => {
+  res.json({ groups: buildStoryGroups(req.authUser!.id) });
+});
+
+app.post('/api/stories', requireAuth, (req: AuthedRequest, res: Response) => {
+  const user = req.authUser!;
+  const { type, text, mediaUrl, mimeType, bgGradient, fontStyle, durationSec } = req.body ?? {};
+  const storyType = (type === 'image' || type === 'video' ? type : 'text') as StoredStory['type'];
+  if (storyType === 'text' && !String(text || '').trim()) {
+    res.status(400).json({ error: 'Please write a status message.' });
+    return;
+  }
+  if ((storyType === 'image' || storyType === 'video') && !mediaUrl) {
+    res.status(400).json({ error: 'Media file is required for photo or video status.' });
+    return;
+  }
+  const now = Date.now();
+  const story: StoredStory = {
+    id: `st_${crypto.randomBytes(6).toString('hex')}`,
+    userId: user.id,
+    userName: user.name,
+    userAvatar: user.avatarUrl,
+    type: storyType,
+    text: text ? String(text).trim().slice(0, 400) : undefined,
+    mediaUrl: mediaUrl ? String(mediaUrl).slice(0, 512) : undefined,
+    mimeType: mimeType ? String(mimeType).slice(0, 120) : undefined,
+    bgGradient: bgGradient ? String(bgGradient).slice(0, 200) : 'linear-gradient(155deg, #047857 0%, #0d9488 48%, #0369a1 100%)',
+    fontStyle: fontStyle === 'display' || fontStyle === 'mono' ? fontStyle : 'sans',
+    durationSec: durationSec ? Number(durationSec) : undefined,
+    createdAt: now,
+    expiresAt: now + 86_400_000, // 24 hours
+    viewedBy: [user.id],
+    likes: [],
+  };
+  if (!db.stories) db.stories = [];
+  db.stories.push(story);
+  saveDb(db, true);
+
+  const payload = JSON.stringify({ event: 'story:new', payload: { story } });
+  for (const c of clients) {
+    if (c.ws.readyState === WebSocket.OPEN) c.ws.send(payload);
+  }
+  res.status(201).json({ story, groups: buildStoryGroups(user.id) });
+});
+
+app.post('/api/stories/:id/view', requireAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.authUser!.id;
+  const story = (db.stories || []).find((s) => s.id === req.params.id);
+  if (story && !story.viewedBy.includes(uid)) {
+    story.viewedBy.push(uid);
+    saveDb();
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/stories/:id/like', requireAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.authUser!.id;
+  const story = (db.stories || []).find((s) => s.id === req.params.id);
+  if (!story) {
+    res.status(404).json({ error: 'Story not found' });
+    return;
+  }
+  if (story.likes.includes(uid)) story.likes = story.likes.filter((x) => x !== uid);
+  else story.likes.push(uid);
+  saveDb();
+  res.json({ likes: story.likes });
+});
+
+app.delete('/api/stories/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.authUser!.id;
+  const idx = (db.stories || []).findIndex((s) => s.id === req.params.id && s.userId === uid);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Story not found or not yours.' });
+    return;
+  }
+  db.stories!.splice(idx, 1);
+  saveDb(db, true);
+  const payload = JSON.stringify({ event: 'story:deleted', payload: { storyId: req.params.id } });
+  for (const c of clients) {
+    if (c.ws.readyState === WebSocket.OPEN) c.ws.send(payload);
+  }
+  res.json({ ok: true });
 });
 
 app.get('/api/conversations', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -1186,7 +1535,17 @@ app.post('/api/conversations', requireAuth, (req: AuthedRequest, res: Response) 
   const convType = type === 'group' ? 'group' : 'direct';
   const uniqueMembers = Array.from(
     new Set([uid, ...(Array.isArray(memberIds) ? memberIds.map(String) : [])])
-  ).slice(0, 500);
+  );
+
+  if (convType === 'group' && uniqueMembers.length < 3) {
+    res.status(400).json({ error: 'Group chats in Ummah Lounge require at least 3 members (you plus at least 2 others).' });
+    return;
+  }
+
+  if (convType === 'group' && uniqueMembers.length > 500) {
+    res.status(400).json({ error: 'Group chats in Ummah Lounge can have a maximum of 500 members.' });
+    return;
+  }
 
   if (convType === 'direct' && uniqueMembers.length === 2) {
     const existing = db.conversations.find(
@@ -1206,9 +1565,12 @@ app.post('/api/conversations', requireAuth, (req: AuthedRequest, res: Response) 
     id: `${convType === 'group' ? 'grp' : 'dm'}_${crypto.randomBytes(6).toString('hex')}`,
     type: convType,
     title: convType === 'group' ? String(title || 'New Group').trim().slice(0, 60) : String(title || 'Direct Chat'),
-    description: convType === 'group' ? String(description || 'End-to-end encrypted group room').slice(0, 200) : undefined,
+    description:
+      convType === 'group'
+        ? String(description || 'Real-time Islamic discussion open to signed-in members. For private 1-on-1 chat, add someone as a Brother or Sister first.').slice(0, 240)
+        : undefined,
     memberIds: uniqueMembers,
-    maxMembers: convType === 'group' ? Math.min(Math.max(Number(maxMembers) || 500, 2), 500) : 2,
+    maxMembers: convType === 'group' ? Math.min(Math.max(Number(maxMembers) || 500, 3), 500) : 2,
     adminIds: [uid],
     disappearing: (disappearing in DISAPPEARING_MS ? disappearing : 'off') as DisappearingOption,
     encrypted: true,
@@ -1227,7 +1589,7 @@ app.post('/api/conversations', requireAuth, (req: AuthedRequest, res: Response) 
       senderName: req.authUser!.name,
       senderAvatar: req.authUser!.avatarUrl,
       type: 'system',
-      text: `${req.authUser!.name} created "${conv.title}" (up to ${conv.maxMembers} members, end-to-end encrypted).`,
+      text: `${req.authUser!.name} created "${conv.title}" in Ummah Lounge (up to ${conv.maxMembers} members, end-to-end encrypted).`,
       encrypted: true,
       createdAt: now,
       readBy: [uid],
@@ -1258,8 +1620,9 @@ app.patch('/api/conversations/:id', requireAuth, (req: AuthedRequest, res: Respo
   }
   if (Array.isArray(addMemberIds) && conv.type === 'group') {
     const merged = Array.from(new Set([...conv.memberIds, ...addMemberIds.map(String)]));
-    if (merged.length > conv.maxMembers) {
-      res.status(400).json({ error: `Group limit is ${conv.maxMembers} members.` });
+    const limit = Math.min(conv.maxMembers, 500);
+    if (merged.length > limit) {
+      res.status(400).json({ error: `Group chats in Ummah Lounge have a maximum of ${limit} members.` });
       return;
     }
     conv.memberIds = merged;
@@ -1699,7 +2062,15 @@ async function start() {
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        allowedHosts: true,
+        ws: {
+          server,
+          path: '/__vite_hmr',
+        },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

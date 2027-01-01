@@ -19,13 +19,17 @@ export function AuthScreen({
 }: {
   onAuthenticated: (data: AuthPayload) => void;
 }) {
+  const inviteParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const invitedBy = inviteParams?.get('ref') || '';
+  const invitedPhone = inviteParams?.get('phone') || '';
+
   const [mode, setMode] = useState<'register' | 'login'>('register');
   const [registerMethod, setRegisterMethod] = useState<'phone' | 'email'>('phone');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [countryCode, setCountryCode] = useState('+1');
-  const [phone, setPhone] = useState('');
-  const [identifier, setIdentifier] = useState('');
+  const [phone, setPhone] = useState(invitedPhone);
+  const [identifier, setIdentifier] = useState(invitedPhone);
   const [password, setPassword] = useState('');
   const [language, setLanguage] = useState('en');
   const [showPassword, setShowPassword] = useState(false);
@@ -157,7 +161,7 @@ export function AuthScreen({
         </div>
 
         <div className="relative z-10 flex items-center gap-3 text-xs text-white/65">
-          <span>Groups up to 500 members</span>
+          <span>Groups of 3–500 members</span>
           <span aria-hidden="true">·</span>
           <span>Live location</span>
           <span aria-hidden="true">·</span>
@@ -184,6 +188,11 @@ export function AuthScreen({
                 ? 'Register with your phone number or email address to connect with anyone worldwide.'
                 : 'Use your registered email or phone number to sync all your devices.'}
             </p>
+            {invitedBy && mode === 'register' && (
+              <div className="mt-3 px-3.5 py-2.5 rounded-xl bg-[var(--accent-green-soft)] border border-[var(--accent-green)]/30 text-xs text-[var(--accent-green)] font-medium">
+                {invitedBy} invited you to join interactive. Complete registration to connect right away.
+              </div>
+            )}
           </div>
 
           {/* Segmented Mode Control */}

@@ -2,7 +2,7 @@ export type DisappearingOption = 'off' | '30s' | '5m' | '1h' | '24h' | '7d';
 
 export type ThemeId = 'emerald-ocean' | 'lagoon' | 'forest' | 'cobalt';
 
-export type MessageType = 'text' | 'voice' | 'file' | 'image' | 'location' | 'system' | 'call';
+export type MessageType = 'text' | 'voice' | 'file' | 'image' | 'video' | 'location' | 'system' | 'call';
 
 export interface UserProfile {
   id: string;
@@ -118,6 +118,55 @@ export interface UserPreferences {
   defaultDisappearing: DisappearingOption;
   compactMode: boolean;
 }
+
+export type StoryType = 'text' | 'image' | 'video';
+
+export interface StoryItem {
+  id: string;
+  userId: string;
+  userName: string;
+  userAvatar: string;
+  type: StoryType;
+  mediaUrl?: string;
+  mimeType?: string;
+  text?: string;
+  bgGradient?: string;
+  fontStyle?: 'sans' | 'display' | 'mono';
+  createdAt: number;
+  expiresAt: number;
+  viewedBy: string[];
+  likes: string[];
+  durationSec?: number;
+}
+
+export interface StoryGroup {
+  userId: string;
+  userName: string;
+  userAvatar: string;
+  isMine: boolean;
+  hasUnviewed: boolean;
+  latestAt: number;
+  items: StoryItem[];
+}
+
+export interface SyncedContactEntry {
+  id: string;
+  name: string;
+  phone: string;
+  normalizedDigits: string;
+  matchedUser?: UserProfile;
+  inviteSentAt?: number;
+  inviteUrl?: string;
+}
+
+export const STORY_GRADIENTS = [
+  { id: 'emerald-ocean', label: 'Emerald Ocean', css: 'linear-gradient(155deg, #047857 0%, #0d9488 48%, #0369a1 100%)' },
+  { id: 'sunset-pulse', label: 'Sunset Pulse', css: 'linear-gradient(155deg, #f59e0b 0%, #ec4899 52%, #7c3aed 100%)' },
+  { id: 'lagoon-deep', label: 'Lagoon Deep', css: 'linear-gradient(155deg, #065f46 0%, #0f766e 50%, #0c4a6e 100%)' },
+  { id: 'cobalt-sky', label: 'Cobalt Sky', css: 'linear-gradient(155deg, #1d4ed8 0%, #0284c7 50%, #10b981 100%)' },
+  { id: 'obsidian', label: 'Midnight Slate', css: 'linear-gradient(155deg, #0f172a 0%, #1e293b 55%, #0f766e 100%)' },
+  { id: 'aurora-berry', label: 'Aurora Berry', css: 'linear-gradient(155deg, #059669 0%, #2563eb 52%, #9333ea 100%)' },
+] as const;
 
 export const SUPPORTED_LANGUAGES = [
   { code: 'en', label: 'English', native: 'English' },
