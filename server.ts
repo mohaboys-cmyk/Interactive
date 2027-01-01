@@ -70,6 +70,8 @@ interface StoredSession {
   userId: string;
   deviceId: string;
   createdAt: number;
+  staySignedIn?: boolean;
+  expiresAt?: number;
 }
 
 interface StoredAttachment {
@@ -163,6 +165,9 @@ interface StoredSyncedContact {
   id: string;
   name: string;
   phone: string;
+  email?: string;
+  relationship?: 'brother' | 'sister' | 'contact';
+  addedManually?: boolean;
   normalizedDigits: string;
   inviteSentAt?: number;
 }
@@ -664,11 +669,56 @@ function getAuthToken(req: Request): string | null {
   return cookies.interactive_session || null;
 }
 
+function isHttpsRequest(req: Request): boolean {
+  const fwd = String(req.headers['x-forwarded-proto'] || '').split(',')[0]?.trim().toLowerCase();
+  return req.secure || fwd === 'https';
+}
+
+function getRequestOrigin(req: Request): string {
+  const proto = isHttpsRequest(req) ? 'https' : 'http';
+  const host = req.get('host') || `localhost:${PORT}`;
+  return `${proto}://${host}`;
+}
+
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const STAY_SIGNED_IN_MS = 365 * ONE_DAY_MS;
+
+function setSessionCookie(req: Request, res: Response, token: string, staySignedIn: boolean): void {
+  const secure = isHttpsRequest(req);
+  const attrs = [
+    `interactive_session=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) attrs.push('Secure');
+  if (staySignedIn) attrs.push(`Max-Age=${Math.floor(STAY_SIGNED_IN_MS / 1000)}`);
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const secure = isHttpsRequest(req);
+  const attrs = [
+    'interactive_session=',
+    'Path=/',
+    'HttpOnly',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+    'Max-Age=0',
+  ];
+  if (secure) attrs.push('Secure');
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
 function getAuthenticatedUser(req: Request): { user: StoredUser; session: StoredSession } | null {
   const token = getAuthToken(req);
   if (!token) return null;
   const session = db.sessions.find((s) => s.token === token);
   if (!session) return null;
+  if (session.expiresAt && session.expiresAt < Date.now()) {
+    db.sessions = db.sessions.filter((s) => s.token !== token);
+    saveDb();
+    return null;
+  }
   const user = db.users.find((u) => u.id === session.userId);
   if (!user) return null;
   return { user, session };
@@ -938,7 +988,8 @@ setInterval(() => {
 // AUTH ROUTES
 // ========================
 app.post('/api/auth/register', (req: Request, res: Response) => {
-  const { name, email, phone, countryCode, password, language, publicKeyJwk, registerMethod } = req.body ?? {};
+  const { name, email, phone, countryCode, password, language, publicKeyJwk, registerMethod, staySignedIn } = req.body ?? {};
+  const keepSignedIn = staySignedIn !== false;
   const cleanName = String(name || '').trim();
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanCountryCode = String(countryCode || '+1').trim();
@@ -1031,15 +1082,20 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   provisionStarterConversationsForUser(newUser);
 
   const token = crypto.randomBytes(32).toString('hex');
-  db.sessions.push({ token, userId: newUser.id, deviceId, createdAt: now });
+  db.sessions.push({
+    token,
+    userId: newUser.id,
+    deviceId,
+    createdAt: now,
+    staySignedIn: keepSignedIn,
+    expiresAt: now + (keepSignedIn ? STAY_SIGNED_IN_MS : ONE_DAY_MS),
+  });
   saveDb(db, true);
 
-  res.setHeader(
-    'Set-Cookie',
-    `interactive_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`
-  );
+  setSessionCookie(req, res, token, keepSignedIn);
   res.status(201).json({
     token,
+    staySignedIn: keepSignedIn,
     user: toPublicUser(newUser, getOnlineUserIds()),
     preferences: newUser.preferences,
     devices: newUser.devices.map((d) => ({ ...d, current: d.id === deviceId })),
@@ -1047,7 +1103,8 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { identifier, password } = req.body ?? {};
+  const { identifier, password, staySignedIn } = req.body ?? {};
+  const keepSignedIn = staySignedIn !== false;
   const cleanId = String(identifier || '').trim().toLowerCase();
   const cleanDigits = cleanId.replace(/[^\d]/g, '');
   const cleanPassword = String(password || '');
@@ -1083,15 +1140,20 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   user.lastSeen = now;
 
   const token = crypto.randomBytes(32).toString('hex');
-  db.sessions.push({ token, userId: user.id, deviceId, createdAt: now });
+  db.sessions.push({
+    token,
+    userId: user.id,
+    deviceId,
+    createdAt: now,
+    staySignedIn: keepSignedIn,
+    expiresAt: now + (keepSignedIn ? STAY_SIGNED_IN_MS : ONE_DAY_MS),
+  });
   saveDb(db, true);
 
-  res.setHeader(
-    'Set-Cookie',
-    `interactive_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`
-  );
+  setSessionCookie(req, res, token, keepSignedIn);
   res.json({
     token,
+    staySignedIn: keepSignedIn,
     user: toPublicUser(user, getOnlineUserIds()),
     preferences: user.preferences,
     devices: user.devices.map((d) => ({ ...d, current: d.id === deviceId })),
@@ -1099,7 +1161,8 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/google', (req: Request, res: Response) => {
-  const { uid, name, email, phone, countryCode, avatarUrl, language, publicKeyJwk } = req.body ?? {};
+  const { uid, name, email, phone, countryCode, avatarUrl, language, publicKeyJwk, staySignedIn } = req.body ?? {};
+  const keepSignedIn = staySignedIn !== false;
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanName = String(name || 'Google User').trim().slice(0, 64);
   const cleanUid = String(uid || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 96);
@@ -1160,15 +1223,20 @@ app.post('/api/auth/google', (req: Request, res: Response) => {
   user.devices = user.devices.slice(0, 10);
 
   const token = crypto.randomBytes(32).toString('hex');
-  db.sessions.push({ token, userId: user.id, deviceId, createdAt: now });
+  db.sessions.push({
+    token,
+    userId: user.id,
+    deviceId,
+    createdAt: now,
+    staySignedIn: keepSignedIn,
+    expiresAt: now + (keepSignedIn ? STAY_SIGNED_IN_MS : ONE_DAY_MS),
+  });
   saveDb(db, true);
 
-  res.setHeader(
-    'Set-Cookie',
-    `interactive_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`
-  );
+  setSessionCookie(req, res, token, keepSignedIn);
   res.json({
     token,
+    staySignedIn: keepSignedIn,
     user: toPublicUser(user, getOnlineUserIds()),
     preferences: user.preferences,
     devices: user.devices.map((d) => ({ ...d, current: d.id === deviceId })),
@@ -1181,17 +1249,27 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
     db.sessions = db.sessions.filter((s) => s.token !== token);
     saveDb(db, true);
   }
-  res.setHeader('Set-Cookie', 'interactive_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+  clearSessionCookie(req, res);
   res.json({ ok: true });
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
   const user = req.authUser!;
   const session = req.authSession!;
+  // Extend persistent sessions automatically on active return visits
+  if (session.staySignedIn !== false) {
+    const newExpiry = Date.now() + STAY_SIGNED_IN_MS;
+    if (!session.expiresAt || newExpiry - session.expiresAt > ONE_DAY_MS) {
+      session.expiresAt = newExpiry;
+      saveDb();
+    }
+    setSessionCookie(req, res, session.token, true);
+  }
   res.json({
     user: toPublicUser(user, getOnlineUserIds()),
     preferences: user.preferences,
     devices: user.devices.map((d) => ({ ...d, current: d.id === session.deviceId })),
+    staySignedIn: session.staySignedIn !== false,
   });
 });
 
@@ -1273,19 +1351,25 @@ function hydrateSyncedContacts(userId: string, baseOrigin: string) {
   const refName = encodeURIComponent(currentUser?.name || 'A friend');
 
   return entries.map((entry) => {
-    const matched = otherUsers.find((u) => u.phone && matchPhoneDigits(u.phone, entry.phone));
+    const matchedByPhone = entry.phone ? otherUsers.find((u) => u.phone && matchPhoneDigits(u.phone, entry.phone)) : undefined;
+    const matchedByEmail = entry.email
+      ? otherUsers.find((u) => u.email && u.email.toLowerCase() === entry.email!.toLowerCase())
+      : undefined;
+    const matched = matchedByPhone || matchedByEmail;
+    const phoneParam = entry.phone ? `&phone=${encodeURIComponent(entry.phone)}` : '';
+    const emailParam = entry.email ? `&email=${encodeURIComponent(entry.email)}` : '';
     return {
       ...entry,
       matchedUser: matched ? toPublicUser(matched, onlineSet) : undefined,
       inviteUrl: matched
         ? undefined
-        : `${baseOrigin}/?invite=${encodeURIComponent(entry.id)}&phone=${encodeURIComponent(entry.phone)}&ref=${refName}`,
+        : `${baseOrigin}/?invite=${encodeURIComponent(entry.id)}${phoneParam}${emailParam}&ref=${refName}`,
     };
   });
 }
 
 app.get('/api/contacts/synced', requireAuth, (req: AuthedRequest, res: Response) => {
-  const baseOrigin = `${req.protocol}://${req.get('host')}`;
+  const baseOrigin = getRequestOrigin(req);
   const list = hydrateSyncedContacts(req.authUser!.id, baseOrigin);
   res.json({
     synced: list,
@@ -1299,29 +1383,131 @@ app.post('/api/contacts/sync', requireAuth, (req: AuthedRequest, res: Response) 
   const rawContacts = Array.isArray(req.body?.contacts) ? req.body.contacts : [];
   if (!db.syncedContacts) db.syncedContacts = {};
   const existing = db.syncedContacts[uid] || [];
-  const byTail = new Map<string, StoredSyncedContact>();
-  for (const e of existing) byTail.set(e.normalizedDigits.slice(-9), e);
+  const byKey = new Map<string, StoredSyncedContact>();
+  for (const e of existing) {
+    const key = e.normalizedDigits ? `p:${e.normalizedDigits.slice(-9)}` : `e:${(e.email || '').toLowerCase()}`;
+    byKey.set(key, e);
+  }
 
   for (const c of rawContacts.slice(0, 500)) {
     const phone = String(c?.phone || '').trim().slice(0, 32);
     const digits = phone.replace(/[^\d]/g, '');
-    if (digits.length < 6) continue;
-    const key = digits.slice(-9);
-    const cleanName = String(c?.name || phone).trim().slice(0, 64);
-    const prev = byTail.get(key);
-    byTail.set(key, {
+    const email = String(c?.email || '').trim().toLowerCase().slice(0, 120);
+    if (digits.length < 6 && !email) continue;
+    const key = digits.length >= 6 ? `p:${digits.slice(-9)}` : `e:${email}`;
+    const cleanName = String(c?.name || phone || email).trim().slice(0, 64);
+    const prev = byKey.get(key);
+    byKey.set(key, {
       id: prev?.id || `sc_${crypto.randomBytes(5).toString('hex')}`,
-      name: cleanName || prev?.name || phone,
-      phone,
-      normalizedDigits: digits,
+      name: cleanName || prev?.name || phone || email,
+      phone: phone || prev?.phone || '',
+      email: email || prev?.email || undefined,
+      relationship: prev?.relationship || 'contact',
+      addedManually: prev?.addedManually,
+      normalizedDigits: digits || prev?.normalizedDigits || '',
       inviteSentAt: prev?.inviteSentAt,
     });
   }
 
-  db.syncedContacts[uid] = Array.from(byTail.values());
+  db.syncedContacts[uid] = Array.from(byKey.values());
   saveDb(db, true);
 
-  const baseOrigin = `${req.protocol}://${req.get('host')}`;
+  const baseOrigin = getRequestOrigin(req);
+  const list = hydrateSyncedContacts(uid, baseOrigin);
+  res.json({
+    synced: list,
+    matched: list.filter((x) => Boolean(x.matchedUser)),
+    unregistered: list.filter((x) => !x.matchedUser),
+  });
+});
+
+app.post('/api/contacts/add', requireAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.authUser!.id;
+  const { name, phone, countryCode, email, relationship, userId } = req.body ?? {};
+  const rel: 'brother' | 'sister' | 'contact' =
+    relationship === 'brother' || relationship === 'sister' ? relationship : 'contact';
+
+  let cleanPhone = String(phone || '').trim().slice(0, 32);
+  let cleanEmail = String(email || '').trim().toLowerCase().slice(0, 120);
+  let cleanName = String(name || '').trim().slice(0, 64);
+
+  if (userId) {
+    const target = db.users.find((u) => u.id === String(userId) && u.id !== uid);
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    cleanName = cleanName || target.name;
+    cleanPhone = cleanPhone || target.phone;
+    cleanEmail = cleanEmail || target.email;
+  }
+
+  const digits = cleanPhone.replace(/[^\d]/g, '');
+  if (digits.length >= 6 && !cleanPhone.startsWith('+') && countryCode) {
+    cleanPhone = `${String(countryCode).trim()} ${cleanPhone}`;
+  }
+
+  const hasValidPhone = digits.length >= 6;
+  const hasValidEmail = Boolean(cleanEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail));
+  if (!hasValidPhone && !hasValidEmail) {
+    res.status(400).json({ error: 'Enter a valid phone number or email address.' });
+    return;
+  }
+  if (!cleanName) cleanName = hasValidPhone ? cleanPhone : cleanEmail.split('@')[0];
+
+  if (!db.syncedContacts) db.syncedContacts = {};
+  const existing = db.syncedContacts[uid] || [];
+  let entry = existing.find(
+    (e) =>
+      (hasValidPhone && e.phone && matchPhoneDigits(e.phone, cleanPhone)) ||
+      (hasValidEmail && e.email && e.email.toLowerCase() === cleanEmail)
+  );
+
+  if (entry) {
+    entry.name = cleanName || entry.name;
+    if (hasValidPhone) {
+      entry.phone = cleanPhone;
+      entry.normalizedDigits = cleanPhone.replace(/[^\d]/g, '');
+    }
+    if (hasValidEmail) entry.email = cleanEmail;
+    entry.relationship = rel;
+    entry.addedManually = true;
+  } else {
+    entry = {
+      id: `sc_${crypto.randomBytes(5).toString('hex')}`,
+      name: cleanName,
+      phone: hasValidPhone ? cleanPhone : '',
+      email: hasValidEmail ? cleanEmail : undefined,
+      relationship: rel,
+      addedManually: true,
+      normalizedDigits: hasValidPhone ? cleanPhone.replace(/[^\d]/g, '') : '',
+    };
+    existing.unshift(entry);
+    db.syncedContacts[uid] = existing;
+  }
+
+  saveDb(db, true);
+
+  const baseOrigin = getRequestOrigin(req);
+  const list = hydrateSyncedContacts(uid, baseOrigin);
+  const hydrated = list.find((x) => x.id === entry!.id);
+  res.status(201).json({
+    entry: hydrated,
+    matchedUser: hydrated?.matchedUser,
+    inviteUrl: hydrated?.inviteUrl,
+    synced: list,
+    matched: list.filter((x) => Boolean(x.matchedUser)),
+    unregistered: list.filter((x) => !x.matchedUser),
+  });
+});
+
+app.delete('/api/contacts/synced/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.authUser!.id;
+  if (!db.syncedContacts) db.syncedContacts = {};
+  const prev = db.syncedContacts[uid] || [];
+  db.syncedContacts[uid] = prev.filter((e) => e.id !== req.params.id);
+  saveDb(db, true);
+  const baseOrigin = getRequestOrigin(req);
   const list = hydrateSyncedContacts(uid, baseOrigin);
   res.json({
     synced: list,
@@ -1333,35 +1519,59 @@ app.post('/api/contacts/sync', requireAuth, (req: AuthedRequest, res: Response) 
 app.post('/api/contacts/invite', requireAuth, (req: AuthedRequest, res: Response) => {
   const uid = req.authUser!.id;
   const phone = String(req.body?.phone || '').trim().slice(0, 32);
+  const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 120);
   const name = String(req.body?.name || '').trim().slice(0, 64);
+  const relationship: 'brother' | 'sister' | 'contact' =
+    req.body?.relationship === 'brother' || req.body?.relationship === 'sister' ? req.body.relationship : 'contact';
   const digits = phone.replace(/[^\d]/g, '');
-  if (digits.length < 6) {
-    res.status(400).json({ error: 'Valid phone number required.' });
+  const hasValidPhone = digits.length >= 6;
+  const hasValidEmail = Boolean(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+  if (!hasValidPhone && !hasValidEmail) {
+    res.status(400).json({ error: 'Valid phone number or email address is required.' });
     return;
   }
   if (!db.syncedContacts) db.syncedContacts = {};
   const existing = db.syncedContacts[uid] || [];
-  let entry = existing.find((e) => matchPhoneDigits(e.phone, phone));
+  let entry = existing.find(
+    (e) =>
+      (hasValidPhone && e.phone && matchPhoneDigits(e.phone, phone)) ||
+      (hasValidEmail && e.email && e.email.toLowerCase() === email)
+  );
   if (!entry) {
     entry = {
       id: `sc_${crypto.randomBytes(5).toString('hex')}`,
-      name: name || phone,
-      phone,
-      normalizedDigits: digits,
+      name: name || (hasValidPhone ? phone : email.split('@')[0]),
+      phone: hasValidPhone ? phone : '',
+      email: hasValidEmail ? email : undefined,
+      relationship,
+      normalizedDigits: hasValidPhone ? digits : '',
     };
     existing.unshift(entry);
     db.syncedContacts[uid] = existing;
+  } else {
+    if (name) entry.name = name;
+    if (hasValidPhone) {
+      entry.phone = phone;
+      entry.normalizedDigits = digits;
+    }
+    if (hasValidEmail) entry.email = email;
   }
   entry.inviteSentAt = Date.now();
   saveDb(db, true);
 
-  const baseOrigin = `${req.protocol}://${req.get('host')}`;
-  const inviteUrl = `${baseOrigin}/?invite=${encodeURIComponent(entry.id)}&phone=${encodeURIComponent(phone)}&ref=${encodeURIComponent(req.authUser!.name)}`;
-  const message = `${req.authUser!.name} invited you to chat, call, and share media securely on interactive. Register now: ${inviteUrl}`;
+  const baseOrigin = getRequestOrigin(req);
+  const phoneParam = hasValidPhone ? `&phone=${encodeURIComponent(phone)}` : '';
+  const emailParam = hasValidEmail ? `&email=${encodeURIComponent(email)}` : '';
+  const inviteUrl = `${baseOrigin}/?invite=${encodeURIComponent(entry.id)}${phoneParam}${emailParam}&ref=${encodeURIComponent(req.authUser!.name)}`;
+  const message = `${req.authUser!.name} invited you to chat, call, join Ummah Lounge, and share media securely on interactive. Register now: ${inviteUrl}`;
+  const subject = `${req.authUser!.name} invited you to interactive`;
   res.json({
     inviteUrl,
     message,
-    smsUri: `sms:${encodeURIComponent(phone)}?body=${encodeURIComponent(message)}`,
+    smsUri: hasValidPhone ? `sms:${encodeURIComponent(phone)}?body=${encodeURIComponent(message)}` : undefined,
+    mailtoUri: hasValidEmail
+      ? `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`
+      : undefined,
     entry,
   });
 });

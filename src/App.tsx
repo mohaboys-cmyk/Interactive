@@ -121,6 +121,7 @@ export default function App() {
   const [showCamera, setShowCamera] = useState(false);
   const [showStoryComposer, setShowStoryComposer] = useState(false);
   const [showContactsSync, setShowContactsSync] = useState(false);
+  const [contactsInitialTab, setContactsInitialTab] = useState<'add' | 'sync' | 'invite'>('add');
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
   const [activeStoryGroupIdx, setActiveStoryGroupIdx] = useState<number | null>(null);
   const [showInfo, setShowInfo] = useState(false);
@@ -1211,9 +1212,12 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowContactsSync(true)}
-                    title="Sync contacts & invite"
-                    aria-label="Sync contacts"
+                    onClick={() => {
+                      setContactsInitialTab('add');
+                      setShowContactsSync(true);
+                    }}
+                    title="Add contact & invite people"
+                    aria-label="Add contact and invite"
                     className="w-9 h-9 rounded-xl hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
                   >
                     <UserPlus className="w-4 h-4" />
@@ -1993,11 +1997,14 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowContactsSync(true)}
+                    onClick={() => {
+                      setContactsInitialTab('add');
+                      setShowContactsSync(true);
+                    }}
                     className="h-10 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-surface-muted)]"
                   >
                     <UserPlus className="w-4 h-4 text-[var(--accent-green)]" />
-                    <span>Sync Contacts</span>
+                    <span>Add &amp; Invite</span>
                   </button>
                   <button
                     type="button"
@@ -2275,6 +2282,8 @@ export default function App() {
 
       {showContactsSync && (
         <ContactsSyncModal
+          currentUser={user}
+          initialTab={contactsInitialTab}
           onClose={() => setShowContactsSync(false)}
           onMessageUser={(u) => {
             setShowContactsSync(false);

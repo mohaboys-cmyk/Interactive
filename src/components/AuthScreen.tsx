@@ -22,16 +22,18 @@ export function AuthScreen({
   const inviteParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
   const invitedBy = inviteParams?.get('ref') || '';
   const invitedPhone = inviteParams?.get('phone') || '';
+  const invitedEmail = inviteParams?.get('email') || '';
 
   const [mode, setMode] = useState<'register' | 'login'>('register');
-  const [registerMethod, setRegisterMethod] = useState<'phone' | 'email'>('phone');
+  const [registerMethod, setRegisterMethod] = useState<'phone' | 'email'>(invitedEmail && !invitedPhone ? 'email' : 'phone');
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(invitedEmail);
   const [countryCode, setCountryCode] = useState('+1');
   const [phone, setPhone] = useState(invitedPhone);
-  const [identifier, setIdentifier] = useState(invitedPhone);
+  const [identifier, setIdentifier] = useState(invitedPhone || invitedEmail);
   const [password, setPassword] = useState('');
   const [language, setLanguage] = useState('en');
+  const [staySignedIn, setStaySignedIn] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,17 +56,18 @@ export function AuthScreen({
             phone: registerMethod === 'phone' ? phone : '',
             password,
             language,
+            staySignedIn,
             publicKeyJwk: keyPair.publicKeyJwk,
           }),
         });
-        setStoredToken(res.token);
+        setStoredToken(res.token, staySignedIn);
         onAuthenticated(res);
       } else {
         const res = await apiFetch<AuthPayload>('/api/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ identifier, password }),
+          body: JSON.stringify({ identifier, password, staySignedIn }),
         });
-        setStoredToken(res.token);
+        setStoredToken(res.token, staySignedIn);
         onAuthenticated(res);
       }
     } catch (err) {
@@ -93,10 +96,11 @@ export function AuthScreen({
           countryCode,
           avatarUrl: fbUser.photoURL || '',
           language,
+          staySignedIn,
           publicKeyJwk: keyPair.publicKeyJwk,
         }),
       });
-      setStoredToken(res.token);
+      setStoredToken(res.token, staySignedIn);
       void syncUserProfileToFirestore(res.user, res.preferences).catch(() => {});
       if (res.devices[0]) {
         void syncDeviceToFirestore(res.devices[0]).catch(() => {});
@@ -421,10 +425,22 @@ export function AuthScreen({
               </div>
             </div>
 
+            <label className="flex items-center gap-2.5 pt-0.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={staySignedIn}
+                onChange={(e) => setStaySignedIn(e.target.checked)}
+                className="w-4 h-4 rounded accent-[var(--accent-green)] cursor-pointer"
+              />
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                Stay signed in on this device
+              </span>
+            </label>
+
             <button
               type="submit"
               disabled={loading}
-              className="w-full h-12 mt-2 rounded-xl accent-gradient-bg text-white text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
+              className="w-full h-12 mt-1 rounded-xl accent-gradient-bg text-white text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60 cursor-pointer"
             >
               <span>{loading ? 'Securing session…' : mode === 'register' ? 'Register & Start Messaging' : 'Sign In'}</span>
               {!loading && <ArrowRight className="w-4 h-4" />}

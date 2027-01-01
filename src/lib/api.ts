@@ -1,19 +1,40 @@
 import type { AttachmentMeta } from '../types';
 
 const TOKEN_KEY = 'interactive_auth_token';
+const STAY_KEY = 'interactive_stay_signed_in';
+
+export function getStaySignedInPreference(): boolean {
+  try {
+    const val = localStorage.getItem(STAY_KEY);
+    return val !== '0';
+  } catch {
+    return true;
+  }
+}
 
 export function getStoredToken(): string | null {
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
   } catch {
     return null;
   }
 }
 
-export function setStoredToken(token: string | null): void {
+export function setStoredToken(token: string | null, staySignedIn = true): void {
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    if (token) {
+      localStorage.setItem(STAY_KEY, staySignedIn ? '1' : '0');
+      if (staySignedIn) {
+        localStorage.setItem(TOKEN_KEY, token);
+        sessionStorage.removeItem(TOKEN_KEY);
+      } else {
+        sessionStorage.setItem(TOKEN_KEY, token);
+        localStorage.removeItem(TOKEN_KEY);
+      }
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(TOKEN_KEY);
+    }
   } catch {
     // ignore storage errors
   }

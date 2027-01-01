@@ -153,6 +153,9 @@ export interface SyncedContactEntry {
   id: string;
   name: string;
   phone: string;
+  email?: string;
+  relationship?: 'brother' | 'sister' | 'contact';
+  addedManually?: boolean;
   normalizedDigits: string;
   matchedUser?: UserProfile;
   inviteSentAt?: number;

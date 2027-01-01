@@ -377,9 +377,9 @@ export function ProfileView({
             <div className="flex items-center gap-3.5 min-w-0">
               <UserPlus className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
               <div className="min-w-0">
-                <span className="block text-[15px] font-medium text-[var(--text-primary)]">Contacts Sync</span>
+                <span className="block text-[15px] font-medium text-[var(--text-primary)]">Contacts &amp; Invites</span>
                 <span className="block text-[11.5px] text-[var(--text-muted)] truncate">
-                  Find registered phone numbers or send invite links
+                  Add Brothers &amp; Sisters, sync contacts, or send invite links
                 </span>
               </div>
             </div>
