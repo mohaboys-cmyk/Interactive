@@ -3,6 +3,7 @@ import { browserLocalPersistence, getAuth, GoogleAuthProvider, setPersistence } 
 import {
   doc,
   type Firestore,
+  getDoc,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -247,28 +248,55 @@ export async function deleteDeviceFromFirestore(deviceId: string): Promise<void>
   }
 }
 
-export async function syncConversationToFirestore(conv: Conversation, ownerName: string, ownerAvatar = ''): Promise<void> {
+const ensuredConversations = new Set<string>();
+
+export async function syncConversationToFirestore(
+  conv: Conversation,
+  ownerName: string,
+  ownerAvatar = ''
+): Promise<boolean> {
   const fbUser = auth.currentUser;
-  if (!fbUser || !fbUser.emailVerified) return;
+  if (!fbUser || !fbUser.emailVerified) return false;
   const uid = safeId(fbUser.uid);
   const cid = safeId(conv.id);
+  const cacheKey = `${uid}:${cid}`;
+  if (ensuredConversations.has(cacheKey)) return true;
+
+  const membershipRef = doc(db, 'users', uid, 'memberships', cid);
+  try {
+    // Owner can always read their own membership doc (never throws permission-denied).
+    const existingMembership = await getDoc(membershipRef);
+    if (existingMembership.exists()) {
+      ensuredConversations.add(cacheKey);
+      return true;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `users/${uid}/memberships/${cid}`);
+  }
+
   const path = `conversations/${cid}`;
+  const rawLang = clamp(conv.defaultTargetLang, 10, 'en');
+  const safeLang = rawLang.length >= 2 ? rawLang : 'en';
+  const safeType = conv.type === 'group' ? 'group' : 'direct';
+  const safeDisappearing = ['off', '30s', '5m', '1h', '24h', '7d'].includes(conv.disappearing)
+    ? conv.disappearing
+    : 'off';
 
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'conversations', cid), {
       id: cid,
-      type: conv.type,
+      type: safeType,
       title: clamp(conv.title, 80, 'Conversation'),
       description: clamp(conv.description, 240),
       avatarUrl: clamp(conv.avatarUrl, 512),
       ownerId: uid,
-      maxMembers: Math.min(Math.max(conv.maxMembers || 500, 2), 500),
-      memberCount: Math.min(Math.max(conv.memberIds?.length || 1, 1), 500),
-      disappearing: conv.disappearing || 'off',
+      maxMembers: Math.min(Math.max(Math.round(Number(conv.maxMembers) || 500), 2), 500),
+      memberCount: Math.min(Math.max(Math.round(conv.memberIds?.length || 1), 1), 500),
+      disappearing: safeDisappearing,
       encrypted: Boolean(conv.encrypted),
       autoTranslate: Boolean(conv.autoTranslate),
-      defaultTargetLang: clamp(conv.defaultTargetLang, 10, 'en'),
+      defaultTargetLang: safeLang,
       pinned: Boolean(conv.pinned),
       lastMessageText: clamp(conv.lastMessage?.text, 200),
       lastMessageSender: clamp(conv.lastMessage?.senderName, 64),
@@ -283,32 +311,59 @@ export async function syncConversationToFirestore(conv: Conversation, ownerName:
       avatarUrl: clamp(ownerAvatar, 512),
       joinedAt: serverTimestamp(),
     });
-    batch.set(doc(db, 'users', uid, 'memberships', cid), {
+    batch.set(membershipRef, {
       conversationId: cid,
       userId: uid,
-      type: conv.type,
+      type: safeType,
       title: clamp(conv.title, 80, 'Conversation'),
       avatarUrl: clamp(conv.avatarUrl, 512),
-      memberCount: Math.min(Math.max(conv.memberIds?.length || 1, 1), 500),
-      maxMembers: Math.min(Math.max(conv.maxMembers || 500, 2), 500),
-      disappearing: conv.disappearing || 'off',
+      memberCount: Math.min(Math.max(Math.round(conv.memberIds?.length || 1), 1), 500),
+      maxMembers: Math.min(Math.max(Math.round(Number(conv.maxMembers) || 500), 2), 500),
+      disappearing: safeDisappearing,
       pinned: Boolean(conv.pinned),
       unreadCount: 0,
       lastMessageText: clamp(conv.lastMessage?.text, 200),
       lastMessageAt: serverTimestamp(),
     });
     await batch.commit();
+    ensuredConversations.add(cacheKey);
+    return true;
   } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'permission-denied') {
+      // Conversation may already exist in Firestore with another owner; skip silently
+      // rather than overwriting immutable ownerId/createdAt fields.
+      return false;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function syncMessageToFirestore(msg: Message): Promise<void> {
+export async function syncMessageToFirestore(msg: Message, conv?: Conversation): Promise<void> {
   const fbUser = auth.currentUser;
   if (!fbUser || !fbUser.emailVerified) return;
   const uid = safeId(fbUser.uid);
   const cid = safeId(msg.conversationId);
   const mid = safeId(msg.id);
+  const cacheKey = `${uid}:${cid}`;
+
+  if (!ensuredConversations.has(cacheKey)) {
+    if (conv) {
+      const ready = await syncConversationToFirestore(conv, msg.senderName, msg.senderAvatar);
+      if (!ready) return;
+    } else {
+      try {
+        const snap = await getDoc(doc(db, 'users', uid, 'memberships', cid));
+        if (!snap.exists()) return;
+        ensuredConversations.add(cacheKey);
+      } catch {
+        return;
+      }
+    }
+  }
+
+  const allowedTypes = new Set(['text', 'voice', 'video', 'file', 'image', 'location', 'system', 'call']);
+  const safeType = allowedTypes.has(msg.type) ? msg.type : 'text';
   const path = `conversations/${cid}/messages/${mid}`;
   try {
     await setDoc(doc(db, 'conversations', cid, 'messages', mid), {
@@ -317,7 +372,7 @@ export async function syncMessageToFirestore(msg: Message): Promise<void> {
       senderId: uid,
       senderName: clamp(msg.senderName, 64, 'Member'),
       senderAvatar: clamp(msg.senderAvatar, 512),
-      type: msg.type,
+      type: safeType,
       text: clamp(msg.text, 8000),
       ...(msg.ciphertext ? { ciphertext: clamp(msg.ciphertext, 16000) } : {}),
       ...(msg.iv ? { iv: clamp(msg.iv, 64) } : {}),

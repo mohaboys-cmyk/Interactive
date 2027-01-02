@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, Pause, FileText, Loader2 } from 'lucide-react';
+import { Play, Pause, FileText, Loader2, Download } from 'lucide-react';
 import type { AttachmentMeta } from '../types';
 import { formatDuration } from '../types';
 
@@ -23,6 +23,7 @@ export function VoiceMessageCard({
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(attachment.durationSec || 0);
+  const [playError, setPlayError] = useState<string | null>(null);
 
   const bars = attachment.waveform && attachment.waveform.length > 0 ? attachment.waveform : DEFAULT_WAVEFORM;
 
@@ -42,30 +43,52 @@ export function VoiceMessageCard({
       setProgress(0);
       setCurrentTime(0);
     };
+    const onError = () => {
+      setPlaying(false);
+      setPlayError('Unable to play audio here — tap download to listen.');
+    };
     el.addEventListener('timeupdate', onTime);
     el.addEventListener('loadedmetadata', onMeta);
     el.addEventListener('ended', onEnded);
+    el.addEventListener('error', onError);
     return () => {
       el.removeEventListener('timeupdate', onTime);
       el.removeEventListener('loadedmetadata', onMeta);
       el.removeEventListener('ended', onEnded);
+      el.removeEventListener('error', onError);
     };
   }, [duration]);
 
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
+    setPlayError(null);
     if (playing) {
       el.pause();
       setPlaying(false);
     } else {
-      el.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+      el.play()
+        .then(() => setPlaying(true))
+        .catch(() => {
+          setPlaying(false);
+          setPlayError('Audio playback was blocked. Tap download or try again.');
+        });
     }
+  };
+
+  const handleSeek = (ratio: number) => {
+    const el = audioRef.current;
+    if (!el) return;
+    const d = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
+    if (!d || d <= 0) return;
+    el.currentTime = Math.max(0, Math.min(d, ratio * d));
+    setProgress(Math.max(0, Math.min(1, ratio)));
+    setCurrentTime(el.currentTime);
   };
 
   return (
     <div className="w-[250px] sm:w-[278px] space-y-2">
-      <audio ref={audioRef} src={attachment.url} preload="metadata" />
+      <audio ref={audioRef} src={attachment.url} preload="metadata" playsInline />
       <div className="flex items-center gap-2.5">
         <button
           type="button"
@@ -81,7 +104,18 @@ export function VoiceMessageCard({
         </button>
 
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-[3px] h-7" aria-hidden="true">
+          <div
+            className="flex items-center gap-[3px] h-7 cursor-pointer"
+            role="slider"
+            aria-label="Audio progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.width > 0) handleSeek((e.clientX - rect.left) / rect.width);
+            }}
+          >
             {bars.slice(0, 24).map((h, i) => {
               const filled = i / Math.min(bars.length, 24) <= progress;
               return (
@@ -102,34 +136,50 @@ export function VoiceMessageCard({
             })}
           </div>
           <div
-            className={`flex items-center justify-between text-[11px] font-mono tabular-nums mt-1 ${
+            className={`flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums mt-1 ${
               isMine ? 'text-white/80' : 'text-[var(--text-muted)]'
             }`}
           >
             <span>{formatDuration(playing ? currentTime : duration)}</span>
-            <button
-              type="button"
-              disabled={transcribing}
-              onClick={onTranscribe}
-              className={`inline-flex items-center gap-1 font-sans text-[11px] font-medium hover:underline cursor-pointer disabled:opacity-60 ${
-                isMine ? 'text-white' : 'text-[var(--accent-blue)]'
-              }`}
-            >
-              {transcribing ? (
-                <>
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                  <span>Transcribing…</span>
-                </>
-              ) : (
-                <>
-                  <FileText className="w-3 h-3" />
-                  <span>{transcript ? 'Re-transcribe' : 'Transcribe'}</span>
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={transcribing}
+                onClick={onTranscribe}
+                className={`inline-flex items-center gap-1 font-sans text-[11px] font-medium hover:underline cursor-pointer disabled:opacity-60 ${
+                  isMine ? 'text-white' : 'text-[var(--accent-blue)]'
+                }`}
+              >
+                {transcribing ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>Transcribing…</span>
+                  </>
+                ) : (
+                  <>
+                    <FileText className="w-3 h-3" />
+                    <span>{transcript ? 'Re-transcribe' : 'Transcribe'}</span>
+                  </>
+                )}
+              </button>
+              <a
+                href={attachment.url}
+                download={attachment.name}
+                aria-label="Download audio note"
+                className={`hover:opacity-100 opacity-80 ${isMine ? 'text-white' : 'text-[var(--text-muted)]'}`}
+              >
+                <Download className="w-3 h-3" />
+              </a>
+            </div>
           </div>
         </div>
       </div>
+
+      {playError && (
+        <p className={`text-[11px] ${isMine ? 'text-amber-100' : 'text-amber-600 dark:text-amber-300'}`}>
+          {playError}
+        </p>
+      )}
 
       {transcript && (
         <div

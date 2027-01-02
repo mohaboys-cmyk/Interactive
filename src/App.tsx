@@ -36,6 +36,8 @@ import {
   Eye,
   UserPlus,
   Type,
+  ContactRound,
+  Layers,
 } from 'lucide-react';
 import { Logo } from './components/Logo';
 import { Avatar } from './components/Avatar';
@@ -53,6 +55,10 @@ import { StoryComposerModal } from './components/StoryComposerModal';
 import { StoryViewer } from './components/StoryViewer';
 import { ProfileView } from './components/ProfileView';
 import { ContactsSyncModal } from './components/ContactsSyncModal';
+import { ContactsView } from './components/ContactsView';
+import { ContactProfileView } from './components/ContactProfileView';
+import interactionsBannerImg from './assets/images/banner_interactions_hub_1798880927007.jpg';
+import callsMediaBannerImg from './assets/images/banner_calls_media_1798880927090.jpg';
 import { apiFetch, buildWsUrl, getStoredToken, setStoredToken, uploadFileSmart } from './lib/api';
 import { encryptMessageText } from './lib/crypto';
 import { signOut as firebaseSignOut } from 'firebase/auth';
@@ -69,17 +75,20 @@ import {
   SUPPORTED_LANGUAGES,
   formatBytes,
   formatDuration,
+  formatFriendDisplayName,
   formatRelativeTime,
+  friendTitleLabel,
   type Conversation,
   type DisappearingOption,
   type LinkedDevice,
   type Message,
   type StoryGroup,
+  type SyncedContactEntry,
   type UserPreferences,
   type UserProfile,
 } from './types';
 
-type NavSection = 'updates' | 'calls' | 'groups' | 'chats' | 'you' | 'vault' | 'settings';
+type NavSection = 'updates' | 'calls' | 'groups' | 'chats' | 'contacts' | 'you' | 'vault' | 'settings';
 
 const DEFAULT_PREFS: UserPreferences = {
   darkMode: false,
@@ -91,6 +100,7 @@ const DEFAULT_PREFS: UserPreferences = {
   readReceipts: true,
   defaultDisappearing: 'off',
   compactMode: false,
+  glassMode: true,
 };
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '🔥'];
@@ -104,6 +114,8 @@ export default function App() {
   const [section, setSection] = useState<NavSection>('chats');
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [contacts, setContacts] = useState<UserProfile[]>([]);
+  const [savedContacts, setSavedContacts] = useState<SyncedContactEntry[]>([]);
+  const [loadingSavedContacts, setLoadingSavedContacts] = useState(false);
   const [onlineIds, setOnlineIds] = useState<Set<string>>(new Set());
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [mobileShowThread, setMobileShowThread] = useState(false);
@@ -118,10 +130,12 @@ export default function App() {
   const [uploadProgress, setUploadProgress] = useState<{ name: string; pct: number } | null>(null);
   const [showNewChat, setShowNewChat] = useState(false);
   const [newChatInitialTab, setNewChatInitialTab] = useState<'direct' | 'group'>('direct');
+  const [newChatInitialMembers, setNewChatInitialMembers] = useState<string[]>([]);
   const [showCamera, setShowCamera] = useState(false);
   const [showStoryComposer, setShowStoryComposer] = useState(false);
   const [showContactsSync, setShowContactsSync] = useState(false);
   const [contactsInitialTab, setContactsInitialTab] = useState<'add' | 'sync' | 'invite'>('add');
+  const [viewedContact, setViewedContact] = useState<UserProfile | null>(null);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
   const [activeStoryGroupIdx, setActiveStoryGroupIdx] = useState<number | null>(null);
   const [showInfo, setShowInfo] = useState(false);
@@ -173,13 +187,15 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3400);
   }, []);
 
-  // Apply Dark Mode & Custom Theme to <html>
+  // Apply Dark Mode (Night/Day), Glass View & Custom Theme to <html>
   useEffect(() => {
     const html = document.documentElement;
     if (preferences.darkMode) html.classList.add('dark');
     else html.classList.remove('dark');
+    if (preferences.glassMode !== false) html.classList.add('glass');
+    else html.classList.remove('glass');
     html.setAttribute('data-theme', preferences.theme || 'emerald-ocean');
-  }, [preferences.darkMode, preferences.theme]);
+  }, [preferences.darkMode, preferences.glassMode, preferences.theme]);
 
   const wsSend = useCallback((event: string, payload: Record<string, unknown>) => {
     const ws = wsRef.current;
@@ -218,15 +234,29 @@ export default function App() {
     }
   }, []);
 
+  const refreshSavedContacts = useCallback(async () => {
+    setLoadingSavedContacts(true);
+    try {
+      const res = await apiFetch<{ synced: SyncedContactEntry[] }>('/api/contacts/synced');
+      setSavedContacts(res.synced);
+    } catch {
+      // ignore transient fetch errors
+    } finally {
+      setLoadingSavedContacts(false);
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(async () => {
-    const [convRes, contactRes, storyRes] = await Promise.all([
+    const [convRes, contactRes, storyRes, syncedRes] = await Promise.all([
       apiFetch<{ conversations: Conversation[] }>('/api/conversations'),
       apiFetch<{ contacts: UserProfile[] }>('/api/contacts'),
       apiFetch<{ groups: StoryGroup[] }>('/api/stories').catch(() => ({ groups: [] as StoryGroup[] })),
+      apiFetch<{ synced: SyncedContactEntry[] }>('/api/contacts/synced').catch(() => ({ synced: [] as SyncedContactEntry[] })),
     ]);
     setConversations(convRes.conversations);
     setContacts(contactRes.contacts);
     setStoryGroups(storyRes.groups);
+    setSavedContacts(syncedRes.synced);
     if (!activeConvIdRef.current && convRes.conversations.length > 0) {
       setActiveConvId(convRes.conversations[0].id);
     }
@@ -238,6 +268,32 @@ export default function App() {
       showToast(err instanceof Error ? err.message : 'Failed to sync conversations.');
     });
   }, [user, loadWorkspaceData, showToast]);
+
+  // Periodically prune any status stories that reached their 24-hour expiry on the client
+  useEffect(() => {
+    if (!user) return;
+    const t = window.setInterval(() => {
+      const now = Date.now();
+      setStoryGroups((prev) => {
+        let changed = false;
+        const next = prev
+          .map((g) => {
+            const alive = g.items.filter((it) => it.expiresAt > now);
+            if (alive.length !== g.items.length) changed = true;
+            if (alive.length === 0) return null;
+            return {
+              ...g,
+              items: alive,
+              latestAt: alive[alive.length - 1].createdAt,
+              hasUnviewed: !g.isMine && alive.some((it) => !it.viewedBy.includes(user.id)),
+            };
+          })
+          .filter(Boolean) as StoryGroup[];
+        return changed ? next : prev;
+      });
+    }, 30_000);
+    return () => window.clearInterval(t);
+  }, [user]);
 
   // Load messages whenever active conversation changes
   useEffect(() => {
@@ -362,6 +418,15 @@ export default function App() {
             return;
           }
 
+          if (event === 'conversation:cleared') {
+            const conversationId = String(payload.conversationId || '');
+            setMessagesByConv((prev) => ({ ...prev, [conversationId]: [] }));
+            setConversations((prev) =>
+              prev.map((c) => (c.id === conversationId ? { ...c, lastMessage: undefined, unreadCount: 0 } : c))
+            );
+            return;
+          }
+
           if (event === 'location:updated') {
             const messageId = String(payload.messageId || '');
             const conversationId = String(payload.conversationId || '');
@@ -393,7 +458,7 @@ export default function App() {
             return;
           }
 
-          if (event === 'story:new' || event === 'story:deleted') {
+          if (event === 'story:new' || event === 'story:deleted' || event === 'story:expired') {
             void refreshStories();
             return;
           }
@@ -423,6 +488,8 @@ export default function App() {
 
           if (event === 'call:accept') {
             setActiveCall((prev) => (prev ? { ...prev, status: 'active' } : prev));
+            signalSeqRef.current += 1;
+            setRemoteSignal({ event, payload, seq: signalSeqRef.current });
             return;
           }
 
@@ -457,15 +524,19 @@ export default function App() {
     };
   }, [user, loadWorkspaceData, refreshStories, showToast]);
 
-  // Derived active conversation & enriched contacts
-  const contactsWithPresence = useMemo(
-    () =>
-      contacts.map((c) => ({
-        ...c,
-        online: onlineIds.has(c.id) || Boolean(c.online),
-      })),
-    [contacts, onlineIds]
-  );
+  // Derived active conversation & enriched friends-only contacts
+  const contactsWithPresence = useMemo(() => {
+    const byId = new Map<string, UserProfile>();
+    for (const entry of savedContacts) {
+      if (entry.matchedUser && user && entry.matchedUser.id !== user.id) {
+        byId.set(entry.matchedUser.id, {
+          ...entry.matchedUser,
+          online: onlineIds.has(entry.matchedUser.id) || Boolean(entry.matchedUser.online),
+        });
+      }
+    }
+    return Array.from(byId.values());
+  }, [savedContacts, onlineIds, user]);
 
   const activeConv = useMemo(
     () => conversations.find((c) => c.id === activeConvId) || null,
@@ -490,6 +561,64 @@ export default function App() {
     return contactsWithPresence.find((x) => x.id === peerId);
   };
 
+  const openUserProfileById = (userId: string, fallbackName: string, fallbackAvatar?: string) => {
+    if (!user) return;
+    if (userId === user.id) {
+      setSection('you');
+      return;
+    }
+    const existing = contactsWithPresence.find((c) => c.id === userId);
+    if (existing) {
+      setViewedContact(existing);
+      return;
+    }
+    setViewedContact({
+      id: userId,
+      name: fallbackName,
+      email: '',
+      phone: '',
+      countryCode: '+1',
+      avatarUrl: fallbackAvatar || '',
+      language: 'en',
+      bio: '',
+      lastSeen: Date.now(),
+      online: onlineIds.has(userId),
+    });
+  };
+
+  const handleQuickAddFriend = async (
+    targetUser: UserProfile,
+    relationship?: 'brother' | 'sister' | 'contact'
+  ) => {
+    try {
+      const rel = targetUser.gender || relationship || 'contact';
+      const res = await apiFetch<{ synced: SyncedContactEntry[]; entry?: SyncedContactEntry }>(
+        '/api/contacts/add',
+        {
+          method: 'POST',
+          body: JSON.stringify({ userId: targetUser.id, relationship: rel }),
+        }
+      );
+      setSavedContacts(res.synced);
+      const roleLabel = friendTitleLabel(targetUser.gender || res.entry?.relationship || rel) || 'Friend';
+      showToast(`Saved ${formatFriendDisplayName(targetUser.name, targetUser.gender || res.entry?.relationship || rel)} as ${roleLabel}.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not add friend.');
+    }
+  };
+
+  const handleRemoveFriend = async (entryId: string) => {
+    try {
+      const res = await apiFetch<{ synced: SyncedContactEntry[] }>(`/api/contacts/synced/${entryId}`, {
+        method: 'DELETE',
+      });
+      setSavedContacts(res.synced);
+      showToast('Removed from friends.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not remove friend.');
+    }
+  };
+
   // Actions
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -512,7 +641,7 @@ export default function App() {
         }),
       });
       if (auth.currentUser?.emailVerified) {
-        void syncMessageToFirestore(res.message).catch(() => {});
+        void syncMessageToFirestore(res.message, activeConv).catch(() => {});
       }
     } catch (err) {
       setDraft(text);
@@ -538,24 +667,47 @@ export default function App() {
       showToast('File exceeds the 2 GB transfer limit.');
       return;
     }
+    const lowerName = file.name.toLowerCase();
+    const inferredMime =
+      file.type ||
+      (/\.(mp4|mov|m4v|webm|mkv|avi)$/.test(lowerName)
+        ? lowerName.endsWith('.webm')
+          ? 'video/webm'
+          : lowerName.endsWith('.mov')
+          ? 'video/quicktime'
+          : 'video/mp4'
+        : /\.(mp3|m4a|wav|ogg|aac|opus)$/.test(lowerName)
+        ? lowerName.endsWith('.mp3')
+          ? 'audio/mpeg'
+          : lowerName.endsWith('.ogg') || lowerName.endsWith('.opus')
+          ? 'audio/ogg'
+          : lowerName.endsWith('.wav')
+          ? 'audio/wav'
+          : 'audio/mp4'
+        : /\.(jpg|jpeg|png|gif|webp|heic)$/.test(lowerName)
+        ? 'image/jpeg'
+        : 'application/octet-stream');
+
     setUploadProgress({ name: file.name, pct: 0 });
     try {
       const att = await uploadFileSmart(file, {
         name: file.name,
-        mimeType: file.type || 'application/octet-stream',
+        mimeType: inferredMime,
         conversationId: activeConv.id,
         onProgress: (pct) => setUploadProgress({ name: file.name, pct }),
       });
-      const isImg = att.mimeType.startsWith('image/');
-      const isVid = att.mimeType.startsWith('video/');
+      const mime = (att.mimeType || inferredMime).toLowerCase();
+      const isImg = mime.startsWith('image/');
+      const isVid = mime.startsWith('video/');
+      const isAud = mime.startsWith('audio/');
       if (auth.currentUser?.emailVerified) {
         void syncVaultFileToFirestore(att, activeConv.title).catch(() => {});
       }
       await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
         method: 'POST',
         body: JSON.stringify({
-          type: isImg ? 'image' : isVid ? 'video' : 'file',
-          text: isImg || isVid ? '' : att.name,
+          type: isImg ? 'image' : isVid ? 'video' : isAud ? 'voice' : 'file',
+          text: isImg || isVid ? '' : isAud ? 'Audio note' : att.name,
           attachmentId: att.id,
         }),
       });
@@ -609,7 +761,19 @@ export default function App() {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
+      const candidates = [
+        'audio/mp4',
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus',
+      ];
+      const supportedMime =
+        typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function'
+          ? candidates.find((m) => MediaRecorder.isTypeSupported(m))
+          : undefined;
+      const mr = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
       audioChunksRef.current = [];
       const startedAt = Date.now();
       mr.ondataavailable = (ev) => {
@@ -617,14 +781,21 @@ export default function App() {
       };
       mr.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const rawMime = (mr.mimeType || supportedMime || 'audio/webm').split(';')[0];
+        const blob = new Blob(audioChunksRef.current, { type: rawMime });
+        if (blob.size === 0) {
+          setRecordSec(0);
+          showToast('Voice note was empty. Hold a bit longer and try again.');
+          return;
+        }
+        const ext = rawMime.includes('mp4') ? 'm4a' : rawMime.includes('ogg') ? 'ogg' : 'webm';
         const dur = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
         setRecordSec(0);
         try {
           const waveform = Array.from({ length: 24 }, () => Math.round(25 + Math.random() * 68));
           const att = await uploadFileSmart(blob, {
-            name: `voice-note-${Date.now()}.webm`,
-            mimeType: blob.type || 'audio/webm',
+            name: `voice-note-${Date.now()}.${ext}`,
+            mimeType: rawMime,
             conversationId: activeConv.id,
             durationSec: dur,
             waveform,
@@ -642,7 +813,7 @@ export default function App() {
         }
       };
       mediaRecorderRef.current = mr;
-      mr.start();
+      mr.start(200);
       setRecording(true);
       setRecordSec(0);
       recordTimerRef.current = window.setInterval(() => setRecordSec((s) => s + 1), 1000);
@@ -829,6 +1000,9 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ type: 'direct', title: contact.name, memberIds: [contact.id] }),
       });
+      if (auth.currentUser?.emailVerified && user) {
+        void syncConversationToFirestore(res.conversation, user.name, user.avatarUrl).catch(() => {});
+      }
       await loadWorkspaceData();
       setActiveConvId(res.conversation.id);
       setSection('chats');
@@ -895,6 +1069,19 @@ export default function App() {
     }
   };
 
+  const handleClearConversation = async (convId: string) => {
+    try {
+      await apiFetch(`/api/conversations/${convId}/messages`, { method: 'DELETE' });
+      setMessagesByConv((prev) => ({ ...prev, [convId]: [] }));
+      setConversations((prev) =>
+        prev.map((c) => (c.id === convId ? { ...c, lastMessage: undefined, unreadCount: 0 } : c))
+      );
+      showToast('Chat messages cleared.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to clear chat.');
+    }
+  };
+
   const handleUpdatePreferences = async (patch: Partial<UserPreferences>) => {
     const next = { ...preferences, ...patch };
     setPreferences(next);
@@ -919,6 +1106,7 @@ export default function App() {
     phone?: string;
     countryCode?: string;
     email?: string;
+    gender?: 'brother' | 'sister';
   }) => {
     try {
       const res = await apiFetch<{ user: UserProfile; preferences: UserPreferences }>('/api/profile', {
@@ -996,7 +1184,7 @@ export default function App() {
     }
   };
 
-  const handleCallContactUser = async (contact: UserProfile) => {
+  const handleCallContactUser = async (contact: UserProfile, callType: 'voice' | 'video' = 'voice') => {
     setShowContactsSync(false);
     try {
       const res = await apiFetch<{ conversation: Conversation }>('/api/conversations', {
@@ -1004,7 +1192,7 @@ export default function App() {
         body: JSON.stringify({ type: 'direct', title: contact.name, memberIds: [contact.id] }),
       });
       await loadWorkspaceData();
-      handleStartCall(res.conversation, 'voice');
+      handleStartCall(res.conversation, callType);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not start call.');
     }
@@ -1108,17 +1296,18 @@ export default function App() {
     { id: 'you', label: 'You', icon: Settings, isAvatar: true },
   ];
 
-  const openNewChatModal = (tab: 'direct' | 'group' = 'direct') => {
+  const openNewChatModal = (tab: 'direct' | 'group' = 'direct', initialMembers: string[] = []) => {
     setNewChatInitialTab(tab);
+    setNewChatInitialMembers(initialMembers);
     setShowNewChat(true);
   };
 
   const isMobileThreadOpen = section === 'chats' && mobileShowThread && Boolean(activeConv);
 
   return (
-    <div className="h-[100dvh] w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col lg:flex-row">
+    <div className="app-shell h-[100dvh] w-full overflow-hidden text-[var(--text-primary)] flex flex-col lg:flex-row">
       {/* Desktop Left Navigation Rail */}
-      <aside className="hidden lg:flex w-[72px] shrink-0 flex-col items-center justify-between py-4 bg-[var(--bg-surface)] border-r border-[var(--border-hairline)]">
+      <aside className="hidden lg:flex w-[72px] shrink-0 flex-col items-center justify-between py-4 glass-rail border-r">
         <div className="flex flex-col items-center gap-5">
           <button
             type="button"
@@ -1157,12 +1346,25 @@ export default function App() {
           </nav>
         </div>
 
-        <div className="flex flex-col items-center gap-3">
+        <div className="flex flex-col items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => void handleUpdatePreferences({ glassMode: preferences.glassMode === false })}
+            title={preferences.glassMode !== false ? 'Switch to classic view' : 'Switch to glass view'}
+            aria-label="Toggle glass view"
+            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+              preferences.glassMode !== false
+                ? 'bg-[var(--accent-green-soft)] text-[var(--accent-green)] border border-[var(--accent-green)]/25'
+                : 'hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
+            }`}
+          >
+            <Layers className="w-[18px] h-[18px]" />
+          </button>
           <button
             type="button"
             onClick={() => void handleUpdatePreferences({ darkMode: !preferences.darkMode })}
-            title={preferences.darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            aria-label="Toggle dark mode"
+            title={preferences.darkMode ? 'Switch to Day view' : 'Switch to Night view'}
+            aria-label={preferences.darkMode ? 'Switch to Day view' : 'Switch to Night view'}
             className="w-10 h-10 rounded-xl hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
           >
             {preferences.darkMode ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5" />}
@@ -1188,39 +1390,51 @@ export default function App() {
               aria-label="Conversations"
               className={`${
                 isMobileThreadOpen ? 'hidden lg:flex' : 'flex'
-              } w-full lg:w-[332px] xl:w-[360px] shrink-0 flex-col bg-[var(--bg-surface)] border-r border-[var(--border-hairline)] min-h-0`}
+              } w-full lg:w-[332px] xl:w-[360px] shrink-0 flex-col bg-[var(--bg-surface)] glass-sidebar border-r border-[var(--border-hairline)] min-h-0`}
             >
               {/* Header */}
-              <div className="h-[52px] lg:h-[64px] px-4 flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] shrink-0">
+              <div className="h-[54px] lg:h-[64px] px-4 flex items-center justify-between gap-2 glass-bar border-b shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="lg:hidden">
                     <Logo size={26} />
                   </div>
                   <h1 className="hidden lg:block font-display text-lg font-bold tracking-[-0.02em] text-[var(--text-primary)] truncate">
-                    Messages
+                    Interact
                   </h1>
                 </div>
 
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    onClick={() => void handleUpdatePreferences({ glassMode: preferences.glassMode === false })}
+                    aria-label="Toggle glass view"
+                    title={preferences.glassMode !== false ? 'Classic view' : 'Glass view'}
+                    className={`lg:hidden w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                      preferences.glassMode !== false
+                        ? 'bg-[var(--accent-green-soft)] text-[var(--accent-green)]'
+                        : 'hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <Layers className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleUpdatePreferences({ darkMode: !preferences.darkMode })}
-                    aria-label="Toggle dark mode"
-                    className="lg:hidden w-10 h-10 rounded-xl hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+                    aria-label={preferences.darkMode ? 'Switch to Day view' : 'Switch to Night view'}
+                    title={preferences.darkMode ? 'Day view' : 'Night view'}
+                    className="lg:hidden w-9 h-9 rounded-xl hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
                   >
                     {preferences.darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setContactsInitialTab('add');
-                      setShowContactsSync(true);
-                    }}
-                    title="Add contact & invite people"
-                    aria-label="Add contact and invite"
-                    className="w-9 h-9 rounded-xl hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+                    onClick={() => setSection('contacts')}
+                    title="Contacts & Friends"
+                    aria-label="Open Contacts and Friends"
+                    className="h-9 px-2.5 rounded-xl bg-[var(--bg-surface-muted)] hover:bg-[var(--accent-green-soft)] text-[var(--text-primary)] hover:text-[var(--accent-green)] border border-[var(--border-hairline)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <UserPlus className="w-4 h-4" />
+                    <ContactRound className="w-4 h-4 text-[var(--accent-green)]" />
+                    <span className="hidden sm:inline">Contacts</span>
                   </button>
                   <button
                     type="button"
@@ -1291,14 +1505,24 @@ export default function App() {
                   filteredConversations.map((c) => {
                     const active = c.id === activeConvId;
                     const peer = peerForConv(c);
+                    const displayTitle = c.type === 'direct' && peer ? formatFriendDisplayName(c.title, peer.gender) : c.title;
                     return (
-                      <button
+                      <div
                         key={c.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           setActiveConvId(c.id);
                           setMobileShowThread(true);
                           setShowInfo(false);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveConvId(c.id);
+                            setMobileShowThread(true);
+                            setShowInfo(false);
+                          }
                         }}
                         className={`w-full min-h-[68px] px-3 py-2.5 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
                           active
@@ -1306,17 +1530,36 @@ export default function App() {
                             : 'hover:bg-[var(--bg-surface-muted)]'
                         }`}
                       >
-                        <Avatar
-                          name={c.title}
-                          src={c.avatarUrl}
-                          size={44}
-                          online={c.type === 'direct' ? Boolean(peer?.online) : undefined}
-                        />
+                        {c.type === 'direct' && peer ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setViewedContact(peer);
+                            }}
+                            aria-label={`View profile for ${displayTitle}`}
+                            className="rounded-full shrink-0 hover:opacity-85 transition-opacity cursor-pointer"
+                          >
+                            <Avatar
+                              name={c.title}
+                              src={c.avatarUrl}
+                              size={44}
+                              online={Boolean(peer.online)}
+                            />
+                          </button>
+                        ) : (
+                          <Avatar
+                            name={c.title}
+                            src={c.avatarUrl}
+                            size={44}
+                            online={undefined}
+                          />
+                        )}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-2">
                             <p className="text-sm font-semibold text-[var(--text-primary)] truncate flex items-center gap-1">
                               {c.pinned && <Pin className="w-3 h-3 text-[var(--accent-blue)] shrink-0" />}
-                              <span className="truncate">{c.title}</span>
+                              <span className="truncate">{displayTitle}</span>
                             </p>
                             <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
                               {formatRelativeTime(c.lastMessage?.createdAt || c.updatedAt)}
@@ -1340,7 +1583,7 @@ export default function App() {
                             </div>
                           </div>
                         </div>
-                      </button>
+                      </div>
                     );
                   })
                 )}
@@ -1351,12 +1594,12 @@ export default function App() {
             <main
               className={`${
                 isMobileThreadOpen ? 'flex' : 'hidden lg:flex'
-              } flex-1 flex-col min-w-0 min-h-0 bg-[var(--bg-canvas)] relative`}
+              } flex-1 flex-col min-w-0 min-h-0 chat-canvas-surface relative`}
             >
               {activeConv ? (
                 <>
                   {/* Chat Header */}
-                  <header className="h-[56px] lg:h-[64px] px-3 sm:px-5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex items-center justify-between gap-3 shrink-0">
+                  <header className="h-[56px] lg:h-[64px] px-3 sm:px-5 glass-bar border-b flex items-center justify-between gap-3 shrink-0">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <button
                         type="button"
@@ -1366,37 +1609,52 @@ export default function App() {
                       >
                         <ArrowLeft className="w-5 h-5" />
                       </button>
-                      <Avatar
-                        name={activeConv.title}
-                        src={activeConv.avatarUrl}
-                        size={38}
-                        online={activeConv.type === 'direct' ? Boolean(peerForConv(activeConv)?.online) : undefined}
-                      />
-                      <div className="min-w-0">
-                        <h2 className="font-display text-sm sm:text-[15px] font-bold text-[var(--text-primary)] truncate">
-                          {activeConv.title}
-                        </h2>
-                        <p className="text-[11px] text-[var(--text-muted)] truncate flex items-center gap-1.5">
-                          <ShieldCheck className="w-3 h-3 text-[var(--accent-green)] shrink-0" />
-                          <span>Encrypted</span>
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            {activeConv.type === 'group'
-                              ? `${activeConv.memberIds.length}/${activeConv.maxMembers} members`
-                              : peerForConv(activeConv)?.online
-                              ? 'Online'
-                              : 'Synced'}
-                          </span>
-                          {activeConv.disappearing !== 'off' && (
-                            <>
-                              <span aria-hidden="true" className="hidden sm:inline">·</span>
-                              <span className="hidden sm:inline text-[var(--accent-green)]">
-                                Auto-delete {activeConv.disappearing}
-                              </span>
-                            </>
-                          )}
-                        </p>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activeConv.type === 'direct') {
+                            const peer = peerForConv(activeConv);
+                            if (peer) {
+                              setViewedContact(peer);
+                              return;
+                            }
+                          }
+                          setShowInfo(true);
+                        }}
+                        className="flex items-center gap-2.5 min-w-0 text-left rounded-xl px-1.5 py-1 -ml-1 hover:bg-[var(--bg-surface-muted)]/70 transition-colors cursor-pointer"
+                      >
+                        <Avatar
+                          name={activeConv.title}
+                          src={activeConv.avatarUrl}
+                          size={38}
+                          online={activeConv.type === 'direct' ? Boolean(peerForConv(activeConv)?.online) : undefined}
+                        />
+                        <div className="min-w-0">
+                          <h2 className="font-display text-sm sm:text-[15px] font-bold text-[var(--text-primary)] truncate">
+                            {activeConv.title}
+                          </h2>
+                          <p className="text-[11px] text-[var(--text-muted)] truncate flex items-center gap-1.5">
+                            <ShieldCheck className="w-3 h-3 text-[var(--accent-green)] shrink-0" />
+                            <span>Encrypted</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {activeConv.type === 'group'
+                                ? `${activeConv.memberIds.length}/${activeConv.maxMembers} members`
+                                : peerForConv(activeConv)?.online
+                                ? 'Online'
+                                : 'Synced'}
+                            </span>
+                            {activeConv.disappearing !== 'off' && (
+                              <>
+                                <span aria-hidden="true" className="hidden sm:inline">·</span>
+                                <span className="hidden sm:inline text-[var(--accent-green)]">
+                                  Auto-delete {activeConv.disappearing}
+                                </span>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </button>
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
@@ -1429,9 +1687,18 @@ export default function App() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setShowInfo((v) => !v)}
-                        title="Conversation details"
-                        aria-label="Open conversation details"
+                        onClick={() => {
+                          if (activeConv.type === 'direct') {
+                            const peer = peerForConv(activeConv);
+                            if (peer) {
+                              setViewedContact(peer);
+                              return;
+                            }
+                          }
+                          setShowInfo((v) => !v);
+                        }}
+                        title={activeConv.type === 'direct' ? 'Contact info' : 'Interaction details'}
+                        aria-label={activeConv.type === 'direct' ? 'Open contact info' : 'Open interaction details'}
                         className="w-10 h-10 rounded-xl hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
                       >
                         <MoreVertical className="w-[18px] h-[18px]" />
@@ -1488,14 +1755,25 @@ export default function App() {
                             className={`group flex items-end gap-2 ${isMine ? 'justify-end' : 'justify-start'}`}
                           >
                             {!isMine && activeConv.type === 'group' && (
-                              <Avatar name={msg.senderName} src={msg.senderAvatar} size={28} className="mb-1" />
+                              <button
+                                type="button"
+                                onClick={() => openUserProfileById(msg.senderId, msg.senderName, msg.senderAvatar)}
+                                aria-label={`View profile for ${msg.senderName}`}
+                                className="rounded-full mb-1 shrink-0 hover:opacity-85 transition-opacity cursor-pointer"
+                              >
+                                <Avatar name={msg.senderName} src={msg.senderAvatar} size={28} />
+                              </button>
                             )}
 
                             <div className={`max-w-[84%] sm:max-w-[70%] xl:max-w-[60%] flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
                               {!isMine && activeConv.type === 'group' && (
-                                <span className="text-[11px] font-medium text-[var(--text-muted)] mb-1 ml-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openUserProfileById(msg.senderId, msg.senderName, msg.senderAvatar)}
+                                  className="text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--accent-blue)] hover:underline mb-1 ml-1 cursor-pointer"
+                                >
                                   {msg.senderName}
-                                </span>
+                                </button>
                               )}
 
                               <div
@@ -1535,13 +1813,31 @@ export default function App() {
                                     )}
 
                                     {msg.type === 'video' && msg.attachment && (
-                                      <div className="rounded-xl overflow-hidden -mx-1 -mt-0.5 max-w-sm bg-black">
-                                        <video
-                                          src={msg.attachment.url}
-                                          controls
-                                          playsInline
-                                          className="w-full max-h-[280px] object-contain"
-                                        />
+                                      <div className="space-y-1.5 -mx-1 -mt-0.5 max-w-sm">
+                                        <div className="rounded-xl overflow-hidden bg-black">
+                                          <video
+                                            src={msg.attachment.url}
+                                            controls
+                                            playsInline
+                                            preload="metadata"
+                                            className="w-full max-h-[300px] object-contain"
+                                          />
+                                        </div>
+                                        <div
+                                          className={`flex items-center justify-between gap-2 px-1 text-[11px] ${
+                                            isMine ? 'text-white/80' : 'text-[var(--text-muted)]'
+                                          }`}
+                                        >
+                                          <span className="truncate font-medium">{msg.attachment.name}</span>
+                                          <a
+                                            href={msg.attachment.url}
+                                            download={msg.attachment.name}
+                                            className="inline-flex items-center gap-1 shrink-0 hover:underline"
+                                          >
+                                            <Download className="w-3 h-3" />
+                                            <span>Save</span>
+                                          </a>
+                                        </div>
                                       </div>
                                     )}
 
@@ -1829,25 +2125,42 @@ export default function App() {
                       messages={activeMessages}
                       onClose={() => setShowInfo(false)}
                       onUpdateConversation={(patch) => void handleUpdateConversation(patch)}
+                      onViewProfile={(member) => setViewedContact(member)}
                     />
                   )}
                 </>
               ) : (
-                <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
-                  <Logo size={48} showWordmark={false} />
-                  <h2 className="mt-4 font-display text-xl font-bold text-[var(--text-primary)]">
-                    Select a conversation
-                  </h2>
-                  <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-sm">
-                    Text, call, share screens, send files up to 2 GB, and translate across languages seamlessly.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => openNewChatModal('direct')}
-                    className="mt-5 h-11 px-5 rounded-xl accent-gradient-bg text-white text-sm font-semibold cursor-pointer"
-                  >
-                    Start new chat or interaction
-                  </button>
+                <div className="flex-1 flex flex-col items-center justify-center px-6 text-center animate-panel-in">
+                  <div className="max-w-md w-full p-8 sm:p-10 rounded-3xl surface-card backdrop-blur-md space-y-4">
+                    <div className="inline-flex p-2.5 rounded-2xl bg-[var(--accent-green-soft)] mx-auto">
+                      <Logo size={46} showWordmark={false} />
+                    </div>
+                    <div>
+                      <h2 className="font-display text-xl sm:text-2xl font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+                        Select a conversation
+                      </h2>
+                      <p className="mt-1.5 text-sm text-[var(--text-secondary)] leading-relaxed">
+                        Text, call, share screens, send files up to 2 GB, and translate across languages seamlessly.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => openNewChatModal('direct')}
+                        className="h-11 px-5 rounded-xl accent-gradient-bg text-white text-sm font-semibold cursor-pointer hover:opacity-95 whitespace-nowrap"
+                      >
+                        Start new chat
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSection('contacts')}
+                        className="h-11 px-4 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--accent-green-soft)] hover:text-[var(--accent-green)] cursor-pointer transition-colors whitespace-nowrap"
+                      >
+                        <ContactRound className="w-4 h-4" />
+                        <span>Contacts &amp; Friends</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
             </main>
@@ -1855,11 +2168,11 @@ export default function App() {
         )}
 
         {section === 'updates' && (
-          <div className="flex-1 h-full overflow-y-auto bg-[var(--bg-canvas)] px-4 py-6 sm:px-8 lg:px-10 pb-24 lg:pb-10">
-            <div className="max-w-4xl mx-auto space-y-6">
+          <div className="flex-1 h-full overflow-y-auto chat-canvas-surface px-4 py-5 sm:px-8 lg:px-10 pb-24 lg:pb-10">
+            <div className="max-w-4xl mx-auto space-y-6 animate-panel-in">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-[var(--text-primary)]">
                     Updates
                   </h1>
                   <p className="mt-1 text-sm text-[var(--text-secondary)]">
@@ -1869,8 +2182,17 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => setSection('contacts')}
+                    aria-label="Contacts and Friends"
+                    className="h-10 px-3.5 rounded-xl surface-card text-[var(--text-primary)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-muted)] whitespace-nowrap"
+                  >
+                    <ContactRound className="w-4 h-4 text-[var(--accent-green)]" />
+                    <span className="hidden sm:inline">Contacts &amp; Friends</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setShowStoryComposer(true)}
-                    className="h-10 px-4 rounded-xl accent-gradient-bg text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95"
+                    className="h-10 px-4 rounded-xl accent-gradient-bg text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95 whitespace-nowrap"
                   >
                     <Camera className="w-4 h-4" />
                     <span>Add Status</span>
@@ -1879,7 +2201,7 @@ export default function App() {
               </div>
 
               {/* Instagram-style Story Rings Row */}
-              <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4">
+              <div className="rounded-2xl surface-card p-4">
                 <StoriesBar
                   user={user}
                   groups={storyGroups}
@@ -1914,10 +2236,17 @@ export default function App() {
                     {storyGroups.map((group, idx) => {
                       const latest = group.items[group.items.length - 1];
                       return (
-                        <button
+                        <div
                           key={group.userId}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => setActiveStoryGroupIdx(idx)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setActiveStoryGroupIdx(idx);
+                            }
+                          }}
                           className="group relative aspect-[9/14] rounded-2xl overflow-hidden bg-[#0a1419] border border-[var(--border-hairline)] text-left cursor-pointer shadow-xs hover:shadow-md transition-shadow"
                         >
                           {latest.type === 'text' ? (
@@ -1947,8 +2276,14 @@ export default function App() {
 
                           {/* Top author ring */}
                           <div className="absolute top-3 left-3 flex items-center gap-2 right-3">
-                            <div
-                              className="rounded-full p-[2px] shrink-0"
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openUserProfileById(group.userId, group.userName, group.userAvatar);
+                              }}
+                              aria-label={`View profile for ${group.userName}`}
+                              className="rounded-full p-[2px] shrink-0 cursor-pointer hover:scale-105 transition-transform"
                               style={{
                                 background: group.hasUnviewed
                                   ? 'linear-gradient(45deg, #059669 0%, #06b6d4 48%, #ec4899 100%)'
@@ -1956,12 +2291,21 @@ export default function App() {
                               }}
                             >
                               <Avatar name={group.userName} src={group.userAvatar} size={30} />
-                            </div>
+                            </button>
                           </div>
 
                           {/* Bottom label */}
                           <div className="absolute bottom-3 left-3 right-3 text-white">
-                            <p className="text-xs font-semibold truncate">{group.isMine ? 'Your story' : group.userName}</p>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openUserProfileById(group.userId, group.userName, group.userAvatar);
+                              }}
+                              className="text-xs font-semibold truncate block max-w-full hover:underline cursor-pointer"
+                            >
+                              {group.isMine ? 'Your story' : group.userName}
+                            </button>
                             <div className="flex items-center gap-2 text-[10.5px] text-white/80 mt-0.5 font-mono">
                               <span>{formatRelativeTime(latest.createdAt)}</span>
                               {group.isMine && (
@@ -1972,7 +2316,7 @@ export default function App() {
                               )}
                             </div>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -1983,37 +2327,44 @@ export default function App() {
         )}
 
         {section === 'groups' && (
-          <div className="flex-1 h-full overflow-y-auto bg-[var(--bg-canvas)] px-4 py-6 sm:px-8 lg:px-10 pb-24 lg:pb-10">
-            <div className="max-w-4xl mx-auto space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[var(--text-primary)]">
-                    Interactions
-                  </h1>
-                  <p className="mt-1 text-sm text-[var(--text-secondary)] max-w-2xl leading-relaxed">
-                    Create and join end-to-end encrypted interactions with 2 to 500 members.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setContactsInitialTab('add');
-                      setShowContactsSync(true);
-                    }}
-                    className="h-10 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-surface-muted)]"
-                  >
-                    <UserPlus className="w-4 h-4 text-[var(--accent-green)]" />
-                    <span>Add &amp; Invite</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openNewChatModal('group')}
-                    className="h-10 px-4 rounded-xl accent-gradient-bg text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Create Interaction</span>
-                  </button>
+          <div className="flex-1 h-full overflow-y-auto chat-canvas-surface px-4 py-5 sm:px-8 lg:px-10 pb-24 lg:pb-10">
+            <div className="max-w-4xl mx-auto space-y-6 animate-panel-in">
+              {/* Architectural Glass Hero Banner */}
+              <div className="relative overflow-hidden rounded-3xl bg-[#071923] border border-white/10 shadow-[var(--shadow-elevated)]">
+                <img
+                  src={interactionsBannerImg}
+                  alt="Curved emerald and sapphire glass ribbons converging over the ocean"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover object-center opacity-85"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-[#061820]/90 via-[#07202b]/68 to-[#061820]/35" />
+                <div className="relative z-10 p-6 sm:p-8 flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-white">
+                      Interactions
+                    </h1>
+                    <p className="mt-1.5 text-sm text-white/80 max-w-xl leading-relaxed">
+                      Create and join end-to-end encrypted interactions with 2 to 500 members.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSection('contacts')}
+                      className="h-10 px-3.5 rounded-xl bg-white/14 hover:bg-white/24 backdrop-blur-md border border-white/22 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition whitespace-nowrap"
+                    >
+                      <ContactRound className="w-4 h-4" />
+                      <span>Contacts &amp; Friends</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openNewChatModal('group')}
+                      className="h-10 px-4 rounded-xl accent-gradient-bg text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95 whitespace-nowrap"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Create Interaction</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -2085,26 +2436,81 @@ export default function App() {
         )}
 
         {section === 'calls' && (
-          <div className="flex-1 h-full overflow-y-auto bg-[var(--bg-canvas)] px-4 py-6 sm:px-8 lg:px-10 pb-24 lg:pb-10">
-            <div className="max-w-4xl mx-auto space-y-6">
-              <div>
-                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[var(--text-primary)]">
-                  Calls &amp; Collaboration
-                </h1>
-                <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                  Encrypted HD voice, video, and live screen sharing over the internet — no carrier minutes used.
-                </p>
+          <div className="flex-1 h-full overflow-y-auto chat-canvas-surface px-4 py-5 sm:px-8 lg:px-10 pb-24 lg:pb-10">
+            <div className="max-w-4xl mx-auto space-y-6 animate-panel-in">
+              <div className="relative overflow-hidden rounded-3xl bg-[#071923] border border-white/10 shadow-[var(--shadow-elevated)]">
+                <img
+                  src={callsMediaBannerImg}
+                  alt="Translucent emerald and cobalt glass acoustic soundwaves"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover object-center opacity-85"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-[#061820]/90 via-[#07202b]/68 to-[#061820]/35" />
+                <div className="relative z-10 p-6 sm:p-8 flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-white">
+                      Calls &amp; Collaboration
+                    </h1>
+                    <p className="mt-1.5 text-sm text-white/80 max-w-xl">
+                      Encrypted HD voice, video, and live screen sharing over the internet — no carrier minutes used.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSection('contacts')}
+                    className="h-10 px-3.5 rounded-xl bg-white/14 hover:bg-white/24 backdrop-blur-md border border-white/22 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition whitespace-nowrap"
+                  >
+                    <ContactRound className="w-4 h-4" />
+                    <span>Contacts &amp; Friends</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-3">
-                {conversations.map((c) => {
+              {conversations.length === 0 ? (
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-12 text-center space-y-3">
+                  <Phone className="w-10 h-10 mx-auto text-[var(--accent-green)]" />
+                  <h2 className="font-display text-base font-bold text-[var(--text-primary)]">No contacts added yet</h2>
+                  <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
+                    Add a contact or start a conversation to place encrypted voice, video, and screen-sharing calls.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContactsInitialTab('add');
+                        setShowContactsSync(true);
+                      }}
+                      className="h-10 px-4 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <UserPlus className="w-4 h-4 text-[var(--accent-green)]" />
+                      <span>Add &amp; Invite</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openNewChatModal('direct')}
+                      className="h-10 px-4 rounded-xl accent-gradient-bg text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>New Conversation</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {conversations.map((c) => {
                   const peer = peerForConv(c);
                   return (
                     <div
                       key={c.id}
                       className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-3"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (peer) setViewedContact(peer);
+                        }}
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer hover:opacity-85 transition-opacity"
+                      >
                         <Avatar
                           name={c.title}
                           src={c.avatarUrl}
@@ -2124,7 +2530,7 @@ export default function App() {
                             )}
                           </p>
                         </div>
-                      </div>
+                      </button>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
@@ -2153,10 +2559,33 @@ export default function App() {
                       </div>
                     </div>
                   );
-                })}
-              </div>
+                  })}
+                </div>
+              )}
             </div>
           </div>
+        )}
+
+        {section === 'contacts' && (
+          <ContactsView
+            currentUser={user}
+            savedEntries={savedContacts}
+            loading={loadingSavedContacts}
+            onRefresh={() => void refreshSavedContacts()}
+            onOpenModal={(tab) => {
+              setContactsInitialTab(tab);
+              setShowContactsSync(true);
+            }}
+            onMessageUser={(u) => void handleCreateDirect(u)}
+            onCallUser={(u, callType) => void handleCallContactUser(u, callType)}
+            onViewProfile={(u) => setViewedContact(u)}
+            onRemoveEntry={(id) => handleRemoveFriend(id)}
+            onInviteEntry={() => {
+              setContactsInitialTab('invite');
+              setShowContactsSync(true);
+            }}
+            onBack={() => setSection('chats')}
+          />
         )}
 
         {section === 'you' && (
@@ -2169,7 +2598,11 @@ export default function App() {
             onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
             onOpenSearch={() => setSection('chats')}
             onOpenStatusComposer={() => setShowStoryComposer(true)}
-            onOpenContactsSync={() => setShowContactsSync(true)}
+            onOpenContactsSync={() => setSection('contacts')}
+            onOpenInvite={() => {
+              setContactsInitialTab('invite');
+              setShowContactsSync(true);
+            }}
             onOpenNewGroup={() => openNewChatModal('group')}
             onNavigate={(dest) => setSection(dest)}
             onLogout={() => void handleLogout()}
@@ -2193,11 +2626,11 @@ export default function App() {
         )}
       </div>
 
-      {/* Mobile Fixed Bottom Navigation Bar (WhatsApp iOS 5-tab layout) */}
+      {/* Mobile Fixed Bottom Navigation Bar */}
       {!isMobileThreadOpen && (
         <nav
           aria-label="Mobile navigation"
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[60px] pb-safe bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] grid grid-cols-5 items-center"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[62px] pb-safe glass-bar border-t grid grid-cols-5 items-center shadow-[0_-4px_20px_-8px_rgba(15,32,39,0.12)]"
         >
           {mobileNavItems.map((item) => {
             const Icon = item.icon;
@@ -2243,9 +2676,17 @@ export default function App() {
         <NewChatModal
           contacts={contactsWithPresence}
           initialTab={newChatInitialTab}
-          onClose={() => setShowNewChat(false)}
+          initialSelectedIds={newChatInitialMembers}
+          onClose={() => {
+            setShowNewChat(false);
+            setNewChatInitialMembers([]);
+          }}
           onCreateDirect={(c) => void handleCreateDirect(c)}
           onCreateGroup={(p) => void handleCreateGroup(p)}
+          onViewProfile={(c) => {
+            setShowNewChat(false);
+            setViewedContact(c);
+          }}
         />
       )}
 
@@ -2277,6 +2718,7 @@ export default function App() {
           onToggleLike={(id) => void handleToggleStoryLike(id)}
           onReply={(uid, uName, txt) => void handleReplyToStory(uid, uName, txt)}
           onDeleteStory={(id) => void handleDeleteStory(id)}
+          onViewProfile={(uid, uName, uAvatar) => openUserProfileById(uid, uName, uAvatar)}
         />
       )}
 
@@ -2289,10 +2731,123 @@ export default function App() {
             setShowContactsSync(false);
             void handleCreateDirect(u);
           }}
-          onCallUser={(u) => void handleCallContactUser(u)}
+          onCallUser={(u, callType) => void handleCallContactUser(u, callType || 'voice')}
+          onViewProfile={(u) => {
+            setShowContactsSync(false);
+            setViewedContact(u);
+          }}
+          onContactsChanged={() => void refreshSavedContacts()}
           onToast={showToast}
         />
       )}
+
+      {viewedContact && (() => {
+        const directConv = conversations.find(
+          (c) => c.type === 'direct' && c.memberIds.includes(viewedContact.id) && c.memberIds.includes(user.id)
+        );
+        const directMsgs = directConv ? messagesByConv[directConv.id] || [] : [];
+        const savedEntry = savedContacts.find((e) => e.matchedUser?.id === viewedContact.id);
+        return (
+          <ContactProfileView
+            contact={viewedContact}
+            conversation={directConv}
+            allConversations={conversations}
+            messages={directMsgs}
+            preferences={preferences}
+            currentUserId={user.id}
+            savedRelationship={savedEntry?.relationship}
+            isSavedFriend={Boolean(savedEntry)}
+            onAddToFriends={() => handleQuickAddFriend(viewedContact)}
+            onRemoveFriend={savedEntry ? () => handleRemoveFriend(savedEntry.id) : undefined}
+            onClose={() => setViewedContact(null)}
+            onVoiceCall={() => {
+              const target = viewedContact;
+              setViewedContact(null);
+              if (directConv) {
+                handleStartCall(directConv, 'voice');
+              } else {
+                void handleCallContactUser(target, 'voice');
+              }
+            }}
+            onVideoCall={() => {
+              const target = viewedContact;
+              setViewedContact(null);
+              if (directConv) {
+                handleStartCall(directConv, 'video');
+              } else {
+                void handleCallContactUser(target, 'video');
+              }
+            }}
+            onSearchInChat={() => {
+              setConvSearch(viewedContact.name);
+              setSection('chats');
+              setMobileShowThread(false);
+              setViewedContact(null);
+            }}
+            onMessageContact={
+              directConv && activeConvId === directConv.id && section === 'chats' && isMobileThreadOpen
+                ? undefined
+                : () => {
+                    const target = viewedContact;
+                    setViewedContact(null);
+                    void handleCreateDirect(target);
+                  }
+            }
+            onCreateInteractionWith={(target) => {
+              setViewedContact(null);
+              openNewChatModal('group', [target.id]);
+            }}
+            onAddToInteraction={(convId, memberId) => {
+              void apiFetch<{ conversation: Conversation }>(`/api/conversations/${convId}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ addMemberIds: [memberId] }),
+              })
+                .then((res) => {
+                  setConversations((prev) =>
+                    prev.map((c) => (c.id === convId ? { ...c, ...res.conversation } : c))
+                  );
+                  showToast(`Added ${viewedContact.name} to "${res.conversation.title}".`);
+                })
+                .catch((err) => {
+                  showToast(err instanceof Error ? err.message : 'Could not add contact to interaction.');
+                });
+            }}
+            onOpenConversation={(convId) => {
+              setActiveConvId(convId);
+              setSection('chats');
+              setMobileShowThread(true);
+            }}
+            onUpdateConversation={
+              directConv
+                ? (patch) => {
+                    void apiFetch<{ conversation: Conversation }>(`/api/conversations/${directConv.id}`, {
+                      method: 'PATCH',
+                      body: JSON.stringify(patch),
+                    })
+                      .then((res) => {
+                        setConversations((prev) =>
+                          prev.map((c) => (c.id === directConv.id ? { ...c, ...res.conversation } : c))
+                        );
+                        if (patch.disappearing) {
+                          showToast(
+                            patch.disappearing === 'off'
+                              ? 'Disappearing messages turned off.'
+                              : `Messages now auto-delete after ${patch.disappearing}.`
+                          );
+                        }
+                      })
+                      .catch((err) => {
+                        showToast(err instanceof Error ? err.message : 'Failed to update conversation.');
+                      });
+                  }
+                : undefined
+            }
+            onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
+            onClearChat={directConv ? () => handleClearConversation(directConv.id) : undefined}
+            onToast={showToast}
+          />
+        );
+      })()}
 
       {activeCall && (
         <CallModal

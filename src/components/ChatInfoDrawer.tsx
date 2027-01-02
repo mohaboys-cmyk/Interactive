@@ -19,6 +19,7 @@ export function ChatInfoDrawer({
   messages,
   onClose,
   onUpdateConversation,
+  onViewProfile,
 }: {
   conversation: Conversation;
   contacts: UserProfile[];
@@ -32,6 +33,7 @@ export function ChatInfoDrawer({
     pinned?: boolean;
     addMemberIds?: string[];
   }) => void;
+  onViewProfile?: (member: UserProfile) => void;
 }) {
   const [safetyNumber, setSafetyNumber] = useState('—');
   const [showAddMember, setShowAddMember] = useState(false);
@@ -214,18 +216,38 @@ export function ChatInfoDrawer({
             )}
 
             <div className="space-y-1.5">
-              {members.map((m) => (
-                <div key={m.id} className="flex items-center gap-2.5 py-1">
-                  <Avatar name={m.name} src={m.avatarUrl} size={32} online={m.online} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                      {m.name}
-                      {m.id === currentUser.id ? ' (You)' : ''}
-                    </p>
-                    <p className="text-[11px] text-[var(--text-muted)] truncate">{m.bio || m.phone}</p>
+              {members.map((m) => {
+                const isSelf = m.id === currentUser.id;
+                const canOpen = !isSelf && Boolean(onViewProfile);
+                if (canOpen) {
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onViewProfile?.(m)}
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--bg-surface-muted)] flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+                    >
+                      <Avatar name={m.name} src={m.avatarUrl} size={32} online={m.online} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-[var(--text-primary)] truncate">{m.name}</p>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate">{m.bio || m.phone || 'View contact info'}</p>
+                      </div>
+                    </button>
+                  );
+                }
+                return (
+                  <div key={m.id} className="flex items-center gap-2.5 px-2 py-1">
+                    <Avatar name={m.name} src={m.avatarUrl} size={32} online={m.online} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                        {m.name}
+                        {isSelf ? ' (You)' : ''}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] truncate">{m.bio || m.phone}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

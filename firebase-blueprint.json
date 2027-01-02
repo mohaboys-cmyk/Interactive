@@ -113,7 +113,7 @@
         "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 64 },
         "senderAvatar": { "type": "string", "maxLength": 512 },
-        "type": { "type": "string", "enum": ["text", "voice", "file", "image", "location", "system", "call"] },
+        "type": { "type": "string", "enum": ["text", "voice", "video", "file", "image", "location", "system", "call"] },
         "text": { "type": "string", "maxLength": 8000 },
         "ciphertext": { "type": "string", "maxLength": 16000 },
         "iv": { "type": "string", "maxLength": 64 },

@@ -2,6 +2,7 @@ import { useState, FormEvent } from 'react';
 import { Eye, EyeOff, ArrowRight, ShieldCheck, Globe2, PhoneCall, Smartphone, Monitor, Mail, Phone } from 'lucide-react';
 import { signInWithPopup } from 'firebase/auth';
 import { Logo } from './Logo';
+import heroAuthBackdropImg from '../assets/images/hero_auth_backdrop_1798797581894.jpg';
 import { COUNTRY_CODES, SUPPORTED_LANGUAGES, type UserPreferences, type UserProfile, type LinkedDevice } from '../types';
 import { apiFetch, setStoredToken } from '../lib/api';
 import { generateIdentityKeyPair } from '../lib/crypto';
@@ -33,6 +34,7 @@ export function AuthScreen({
   const [identifier, setIdentifier] = useState(invitedPhone || invitedEmail);
   const [password, setPassword] = useState('');
   const [language, setLanguage] = useState('en');
+  const [gender, setGender] = useState<'brother' | 'sister'>('brother');
   const [staySignedIn, setStaySignedIn] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -56,6 +58,7 @@ export function AuthScreen({
             phone: registerMethod === 'phone' ? phone : '',
             password,
             language,
+            gender,
             staySignedIn,
             publicKeyJwk: keyPair.publicKeyJwk,
           }),
@@ -96,6 +99,7 @@ export function AuthScreen({
           countryCode,
           avatarUrl: fbUser.photoURL || '',
           language,
+          gender,
           staySignedIn,
           publicKeyJwk: keyPair.publicKeyJwk,
         }),
@@ -118,7 +122,7 @@ export function AuthScreen({
       {/* Left Visual Hero Panel (Desktop) */}
       <div className="relative hidden lg:flex lg:col-span-5 xl:col-span-6 overflow-hidden flex-col justify-between p-10 xl:p-14 bg-[#07151c]">
         <img
-          src="/src/assets/images/hero_auth_backdrop_1798797581894.jpg"
+          src={heroAuthBackdropImg}
           alt="Translucent ocean blue and emerald green architectural glass"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover object-center opacity-90"
@@ -278,6 +282,36 @@ export function AuthScreen({
                     placeholder="Alex Rivera"
                     className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/40 focus:border-[var(--accent-blue)]"
                   />
+                </div>
+
+                <div>
+                  <span className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                    Register as
+                  </span>
+                  <div className="grid grid-cols-2 p-1 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      onClick={() => setGender('brother')}
+                      className={`min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                        gender === 'brother'
+                          ? 'bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] shadow-xs'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <span>Brother (Male)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGender('sister')}
+                      className={`min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                        gender === 'sister'
+                          ? 'bg-[var(--accent-green-soft)] text-[var(--accent-green)] shadow-xs'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <span>Sister (Female)</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div>

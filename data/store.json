@@ -1,110 +1,6 @@
 {
   "users": [
     {
-      "id": "u_kenji",
-      "name": "Kenji Tanaka",
-      "email": "kenji@interactive.global",
-      "phone": "+81 90 4821 3019",
-      "countryCode": "+81",
-      "passwordHash": "ef5c13479505f641c619b27ce5b1b9c350a1d14fcecb637a752733ac0cea895d8454c67e5608e7c957604b801c93bfecbecd57fa2c546afe1936691384ed4d85",
-      "passwordSalt": "cbb3fb118f619ca76241b143de186dd7",
-      "avatarUrl": "/src/assets/images/avatar_kenji_1798797578742.jpg",
-      "language": "ja",
-      "bio": "Product Designer · Tokyo, JP",
-      "lastSeen": 1798797774195,
-      "isSeedContact": true,
-      "preferences": {
-        "darkMode": false,
-        "theme": "emerald-ocean",
-        "language": "ja",
-        "autoTranslateIncoming": true,
-        "autoTranscribeVoice": true,
-        "notificationsEnabled": true,
-        "readReceipts": true,
-        "defaultDisappearing": "off",
-        "compactMode": false
-      },
-      "devices": []
-    },
-    {
-      "id": "u_amara",
-      "name": "Amara Okafor",
-      "email": "amara@interactive.global",
-      "phone": "+234 803 551 7742",
-      "countryCode": "+234",
-      "passwordHash": "cd50843ae6ac02cb16f1e8b6e4c39b9000d39efbdda2539331e6855d765ebb3439413965273c523e26ecfb42a674231758eb56d6b636f22a69756457c4e563b9",
-      "passwordSalt": "07f0b48482774ac9410c3973e000f004",
-      "avatarUrl": "/src/assets/images/avatar_amara_1798797580499.jpg",
-      "language": "en",
-      "bio": "Systems Architect · Lagos, NG",
-      "lastSeen": 1798797694195,
-      "isSeedContact": true,
-      "preferences": {
-        "darkMode": true,
-        "theme": "lagoon",
-        "language": "en",
-        "autoTranslateIncoming": true,
-        "autoTranscribeVoice": true,
-        "notificationsEnabled": true,
-        "readReceipts": true,
-        "defaultDisappearing": "24h",
-        "compactMode": false
-      },
-      "devices": []
-    },
-    {
-      "id": "u_sofia",
-      "name": "Sofia Mendes",
-      "email": "sofia@interactive.global",
-      "phone": "+55 11 98234 1190",
-      "countryCode": "+55",
-      "passwordHash": "bee2b00a73b8141594dbaec29b6b632a323139eed3e8f2491049341c1b8084469b11143e2d4c8e187a6b06ef5bf649ffb9e2d9ecf59ee43cd50af37432c2622a",
-      "passwordSalt": "813e4a69a16f2a2f9c8c85effe1ab3eb",
-      "avatarUrl": "/src/assets/images/avatar_sofia_1798797580817.jpg",
-      "language": "pt",
-      "bio": "Creative Director · São Paulo, BR",
-      "lastSeen": 1798797214195,
-      "isSeedContact": true,
-      "preferences": {
-        "darkMode": false,
-        "theme": "emerald-ocean",
-        "language": "pt",
-        "autoTranslateIncoming": true,
-        "autoTranscribeVoice": true,
-        "notificationsEnabled": true,
-        "readReceipts": true,
-        "defaultDisappearing": "off",
-        "compactMode": false
-      },
-      "devices": []
-    },
-    {
-      "id": "u_lukas",
-      "name": "Lukas Weber",
-      "email": "lukas@interactive.global",
-      "phone": "+49 170 924 6103",
-      "countryCode": "+49",
-      "passwordHash": "a8b155d25f335235d7ddea565d35e0316cd644d3e1c4bc4fef1b670abb10627e66bc10b60babbedf49e8544fbf311629ef3f02385913f659d3464afc05b04304",
-      "passwordSalt": "a6c7538f6b4e60613fe98c5507f1fa27",
-      "avatarUrl": "/src/assets/images/avatar_lukas_1798797580889.jpg",
-      "language": "de",
-      "bio": "Encryption Engineer · Berlin, DE",
-      "lastSeen": 1798796014195,
-      "isSeedContact": true,
-      "preferences": {
-        "darkMode": true,
-        "theme": "forest",
-        "language": "de",
-        "autoTranslateIncoming": false,
-        "autoTranscribeVoice": true,
-        "notificationsEnabled": true,
-        "readReceipts": true,
-        "defaultDisappearing": "7d",
-        "compactMode": false
-      },
-      "devices": []
-    },
-    {
       "id": "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
       "name": "Mohammed Sani",
       "email": "mohaboys@gmail.com",
@@ -158,6 +54,47 @@
           "lastActive": 1798799540895
         }
       ]
+    },
+    {
+      "id": "u_51605835ccbf",
+      "name": "Mohammed Sani",
+      "email": "",
+      "phone": "+234 8109635087",
+      "countryCode": "+234",
+      "passwordHash": "b42143166a0cfdf35a3fa5e2ea347da7c5e24e4aaabcd7b65ec9581f3dca41df64656f11873ac1a224c4745efe4fd71eb9647bff24ceab7c26fcf65d67979491",
+      "passwordSalt": "08617541534daeb21b4e022af9a308dc",
+      "avatarUrl": "",
+      "language": "en",
+      "bio": "Available on interactive",
+      "publicKeyJwk": {
+        "crv": "P-256",
+        "ext": true,
+        "key_ops": [],
+        "kty": "EC",
+        "x": "q1CEGSOeW7s4U3Qi2lVxiu6Pji6k8p5TOY9dvFB_gVQ",
+        "y": "ZzFJoklajEK5K4Xo7mjpCEwKcrlafWq4YVsO_JFlGXk"
+      },
+      "lastSeen": 1798879572914,
+      "preferences": {
+        "darkMode": false,
+        "theme": "emerald-ocean",
+        "language": "en",
+        "autoTranslateIncoming": false,
+        "autoTranscribeVoice": true,
+        "notificationsEnabled": true,
+        "readReceipts": true,
+        "defaultDisappearing": "off",
+        "compactMode": false
+      },
+      "devices": [
+        {
+          "id": "dev_4837f8f22cc6",
+          "name": "iOS Browser",
+          "platform": "iOS",
+          "location": "Current session",
+          "lastActive": 1798879483244
+        }
+      ]
     }
   ],
   "sessions": [
@@ -178,125 +115,18 @@
       "userId": "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
       "deviceId": "dev_8a4f31e317c9",
       "createdAt": 1798800773925
+    },
+    {
+      "token": "9a3c3e12caa33bc232285dc830b27a7f3706dee961685dfd7731af73a02ca81e",
+      "userId": "u_51605835ccbf",
+      "deviceId": "dev_4837f8f22cc6",
+      "createdAt": 1798879483244,
+      "staySignedIn": true,
+      "expiresAt": 1830415483244
     }
   ],
-  "conversations": [
-    {
-      "id": "dm_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_kenji",
-      "type": "direct",
-      "title": "Kenji Tanaka",
-      "memberIds": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_kenji"
-      ],
-      "maxMembers": 2,
-      "adminIds": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_kenji"
-      ],
-      "disappearing": "24h",
-      "encrypted": true,
-      "autoTranslate": true,
-      "defaultTargetLang": "en",
-      "createdAt": 1798626740983,
-      "updatedAt": 1798799120983
-    },
-    {
-      "id": "dm_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_amara",
-      "type": "direct",
-      "title": "Amara Okafor",
-      "memberIds": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_amara"
-      ],
-      "maxMembers": 2,
-      "adminIds": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_amara"
-      ],
-      "disappearing": "off",
-      "encrypted": true,
-      "autoTranslate": false,
-      "defaultTargetLang": "en",
-      "createdAt": 1798713140983,
-      "updatedAt": 1798798040983
-    },
-    {
-      "id": "dm_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_sofia",
-      "type": "direct",
-      "title": "Sofia Mendes",
-      "memberIds": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_sofia"
-      ],
-      "maxMembers": 2,
-      "adminIds": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_sofia"
-      ],
-      "disappearing": "7d",
-      "encrypted": true,
-      "autoTranslate": true,
-      "defaultTargetLang": "en",
-      "createdAt": 1798626740983,
-      "updatedAt": 1798795940983
-    }
-  ],
-  "messages": [
-    {
-      "id": "m_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_k1",
-      "conversationId": "dm_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_kenji",
-      "senderId": "u_kenji",
-      "senderName": "Kenji Tanaka",
-      "senderAvatar": "/src/assets/images/avatar_kenji_1798797578742.jpg",
-      "type": "text",
-      "text": "こんにちは！モバイルとデスクトップ間の自動同期がとても快適です。2GBまでのファイル転送も問題なく動いていますか？",
-      "originalLang": "ja",
-      "encrypted": true,
-      "createdAt": 1798799120983,
-      "expiresAt": 1798885940983,
-      "readBy": [
-        "u_kenji"
-      ]
-    },
-    {
-      "id": "m_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_a1",
-      "conversationId": "dm_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_amara",
-      "senderId": "u_amara",
-      "senderName": "Amara Okafor",
-      "senderAvatar": "/src/assets/images/avatar_amara_1798797580499.jpg",
-      "type": "call",
-      "text": "Encrypted video call · 18m 42s",
-      "encrypted": true,
-      "callLog": {
-        "callType": "video",
-        "status": "completed",
-        "durationSec": 1122
-      },
-      "createdAt": 1798798040983,
-      "readBy": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_amara"
-      ]
-    },
-    {
-      "id": "m_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_s1",
-      "conversationId": "dm_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_sofia",
-      "senderId": "u_sofia",
-      "senderName": "Sofia Mendes",
-      "senderAvatar": "/src/assets/images/avatar_sofia_1798797580817.jpg",
-      "type": "text",
-      "text": "Oi! Adorei o novo tema verde e azul no modo escuro. Me avisa quando estiver livre para revisar os protótipos!",
-      "originalLang": "pt",
-      "encrypted": true,
-      "createdAt": 1798795940983,
-      "expiresAt": 1799404340983,
-      "readBy": [
-        "u_sofia",
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2"
-      ]
-    }
-  ],
+  "conversations": [],
+  "messages": [],
   "attachments": [
     {
       "id": "att_ba9d2c50843b",
@@ -313,53 +143,6 @@
   ],
   "stories": [
     {
-      "id": "st_seed_kenji",
-      "userId": "u_kenji",
-      "userName": "Kenji Tanaka",
-      "userAvatar": "/src/assets/images/avatar_kenji_1798797578742.jpg",
-      "type": "text",
-      "text": "Morning sync from Tokyo ☕ Testing real-time encrypted interaction calls on interactive!",
-      "bgGradient": "linear-gradient(155deg, #047857 0%, #0d9488 48%, #0369a1 100%)",
-      "fontStyle": "display",
-      "createdAt": 1798792933237,
-      "expiresAt": 1798879333237,
-      "viewedBy": [],
-      "likes": [
-        "u_amara"
-      ]
-    },
-    {
-      "id": "st_seed_sofia",
-      "userId": "u_sofia",
-      "userName": "Sofia Mendes",
-      "userAvatar": "/src/assets/images/avatar_sofia_1798797580817.jpg",
-      "type": "image",
-      "mediaUrl": "/src/assets/images/media_office_collab_1798797579682.jpg",
-      "mimeType": "image/jpeg",
-      "text": "Coastal studio session · Live screen sharing & 2 GB uploads flowing smoothly.",
-      "createdAt": 1798785733237,
-      "expiresAt": 1798872133237,
-      "viewedBy": [],
-      "likes": [
-        "u_kenji",
-        "u_lukas"
-      ]
-    },
-    {
-      "id": "st_seed_amara",
-      "userId": "u_amara",
-      "userName": "Amara Okafor",
-      "userAvatar": "/src/assets/images/avatar_amara_1798797580499.jpg",
-      "type": "text",
-      "text": "Shipping faster with end-to-end encrypted voice notes and live transcription 🌍",
-      "bgGradient": "linear-gradient(155deg, #f59e0b 0%, #ec4899 52%, #7c3aed 100%)",
-      "fontStyle": "sans",
-      "createdAt": 1798778533237,
-      "expiresAt": 1798864933237,
-      "viewedBy": [],
-      "likes": []
-    },
-    {
       "id": "st_de53e8ccb4c4",
       "userId": "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
       "userName": "Mohammed Sani",
@@ -372,7 +155,8 @@
       "createdAt": 1798800279666,
       "expiresAt": 1798886679666,
       "viewedBy": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2"
+        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
+        "u_51605835ccbf"
       ],
       "likes": []
     }

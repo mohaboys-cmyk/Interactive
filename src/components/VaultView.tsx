@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Cloud, Download, FileText, Image as ImageIcon, Mic, Video, UploadCloud, ShieldCheck, Search } from 'lucide-react';
+import { Cloud, Download, FileText, Image as ImageIcon, Mic, UploadCloud, ShieldCheck, Search } from 'lucide-react';
 import { apiFetch, uploadFileSmart } from '../lib/api';
+import callsMediaBannerImg from '../assets/images/banner_calls_media_1798880927090.jpg';
 import { formatBytes, formatRelativeTime, type AttachmentMeta } from '../types';
 
 type VaultFile = AttachmentMeta & { conversationTitle?: string };
@@ -67,37 +68,46 @@ export function VaultView({ onToast }: { onToast: (msg: string) => void }) {
   });
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-[var(--bg-canvas)] px-4 py-6 sm:px-8 lg:px-10 pb-24 lg:pb-10">
-      <div className="max-w-6xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[var(--text-primary)]">
-              Cloud Media Vault
-            </h1>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">
-              Unlimited encrypted storage synced across phones, tablets, and computers · Up to 2 GB per file.
-            </p>
-          </div>
+    <div className="flex-1 h-full overflow-y-auto chat-canvas-surface px-4 py-5 sm:px-8 lg:px-10 pb-24 lg:pb-10">
+      <div className="max-w-6xl mx-auto space-y-6 animate-panel-in">
+        {/* Elevated Graphic Hero Banner */}
+        <div className="relative overflow-hidden rounded-3xl bg-[#071923] border border-white/10 shadow-[var(--shadow-elevated)]">
+          <img
+            src={callsMediaBannerImg}
+            alt="Sculptural emerald and cobalt glass acoustic wave fins"
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover object-center opacity-85"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#061820]/90 via-[#061b26]/70 to-[#061820]/40" />
+          <div className="relative z-10 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-white">
+                Cloud Media Vault
+              </h1>
+              <p className="mt-1.5 text-sm text-white/80 max-w-xl">
+                Unlimited encrypted storage synced across phones, tablets, and computers · Up to 2 GB per file.
+              </p>
+            </div>
 
-          <label className="min-h-[44px] px-4 rounded-xl accent-gradient-bg text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer hover:opacity-95 transition-opacity whitespace-nowrap shrink-0">
-            <UploadCloud className="w-4 h-4" />
-            <span>{uploadPct !== null ? `Uploading ${uploadPct}%` : 'Upload File'}</span>
-            <input
-              type="file"
-              className="sr-only"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void handleDirectUpload(f);
-                e.currentTarget.value = '';
-              }}
-            />
-          </label>
+            <label className="min-h-[44px] px-5 rounded-xl accent-gradient-bg text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer hover:opacity-95 transition-opacity whitespace-nowrap shrink-0">
+              <UploadCloud className="w-4 h-4" />
+              <span>{uploadPct !== null ? `Uploading ${uploadPct}%` : 'Upload File'}</span>
+              <input
+                type="file"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleDirectUpload(f);
+                  e.currentTarget.value = '';
+                }}
+              />
+            </label>
+          </div>
         </div>
 
         {/* Summary Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+          <div className="p-5 rounded-2xl surface-card surface-lift">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
               <span>Stored Media</span>
               <Cloud className="w-4 h-4 text-[var(--accent-blue)]" />
@@ -108,7 +118,7 @@ export function VaultView({ onToast }: { onToast: (msg: string) => void }) {
             <p className="mt-1 text-xs text-[var(--text-muted)]">Unlimited cloud quota</p>
           </div>
 
-          <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+          <div className="p-5 rounded-2xl surface-card surface-lift">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
               <span>Total Files</span>
               <FileText className="w-4 h-4 text-[var(--accent-green)]" />
@@ -119,7 +129,7 @@ export function VaultView({ onToast }: { onToast: (msg: string) => void }) {
             <p className="mt-1 text-xs text-[var(--text-muted)]">Available on all linked devices</p>
           </div>
 
-          <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+          <div className="p-5 rounded-2xl surface-card surface-lift">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
               <span>Max Transfer Size</span>
               <ShieldCheck className="w-4 h-4 text-[var(--accent-green)]" />
@@ -197,15 +207,24 @@ export function VaultView({ onToast }: { onToast: (msg: string) => void }) {
                         className="w-full h-full object-cover"
                       />
                     </div>
+                  ) : cat === 'video' ? (
+                    <div className="h-40 bg-black overflow-hidden">
+                      <video
+                        src={file.url}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  ) : cat === 'audio' ? (
+                    <div className="h-28 px-4 bg-gradient-to-br from-[var(--accent-green-soft)] to-[var(--accent-blue-soft)] flex flex-col items-center justify-center gap-2">
+                      <Mic className="w-6 h-6 text-[var(--accent-green)]" />
+                      <audio src={file.url} controls preload="metadata" className="w-full h-8" />
+                    </div>
                   ) : (
                     <div className="h-28 bg-gradient-to-br from-[var(--accent-green-soft)] to-[var(--accent-blue-soft)] flex items-center justify-center">
-                      {cat === 'audio' ? (
-                        <Mic className="w-8 h-8 text-[var(--accent-green)]" />
-                      ) : cat === 'video' ? (
-                        <Video className="w-8 h-8 text-[var(--accent-blue)]" />
-                      ) : (
-                        <FileText className="w-8 h-8 text-[var(--accent-blue)]" />
-                      )}
+                      <FileText className="w-8 h-8 text-[var(--accent-blue)]" />
                     </div>
                   )}
 

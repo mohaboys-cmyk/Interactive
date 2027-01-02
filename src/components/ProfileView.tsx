@@ -25,6 +25,13 @@ import {
   Loader2,
   Moon,
   Sun,
+  ArrowUpDown,
+  Shield,
+  Heart,
+  HelpCircle,
+  Trash2,
+  Send,
+  Layers,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { CameraModal, type CameraCaptureResult } from './CameraModal';
@@ -94,6 +101,7 @@ export function ProfileView({
   onOpenSearch,
   onOpenStatusComposer,
   onOpenContactsSync,
+  onOpenInvite,
   onOpenNewGroup,
   onNavigate,
   onLogout,
@@ -111,11 +119,13 @@ export function ProfileView({
     phone?: string;
     countryCode?: string;
     email?: string;
+    gender?: 'brother' | 'sister';
   }) => Promise<void> | void;
   onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
   onOpenSearch: () => void;
   onOpenStatusComposer: () => void;
   onOpenContactsSync: () => void;
+  onOpenInvite?: () => void;
   onOpenNewGroup: () => void;
   onNavigate: (section: 'calls' | 'vault' | 'settings' | 'groups') => void;
   onLogout: () => void;
@@ -141,7 +151,31 @@ export function ProfileView({
   const [editPhone, setEditPhone] = useState(user.phone || '');
   const [editEmail, setEditEmail] = useState(user.email || '');
   const [editLang, setEditLang] = useState(user.language || 'en');
+  const [editGender, setEditGender] = useState<'brother' | 'sister'>(user.gender || 'brother');
   const [saving, setSaving] = useState(false);
+
+  // Storage & data, Parental controls, and Help & feedback modals
+  const [activeSheet, setActiveSheet] = useState<'storage' | 'parental' | 'help' | null>(null);
+  const [storageSettings, setStorageSettings] = useState(() => {
+    try {
+      const raw = localStorage.getItem('interactive_storage_settings');
+      if (raw) return JSON.parse(raw) as { lowDataCalls: boolean; autoPhotos: boolean; autoVideos: boolean; autoDocs: boolean };
+    } catch {
+      // ignore
+    }
+    return { lowDataCalls: false, autoPhotos: true, autoVideos: false, autoDocs: true };
+  });
+  const [parentalSettings, setParentalSettings] = useState(() => {
+    try {
+      const raw = localStorage.getItem('interactive_parental_settings');
+      if (raw) return JSON.parse(raw) as { restrictUnknown: boolean; safeMedia: boolean; requirePin: boolean; pin: string };
+    } catch {
+      // ignore
+    }
+    return { restrictUnknown: false, safeMedia: false, requirePin: false, pin: '' };
+  });
+  const [feedbackText, setFeedbackText] = useState('');
+  const [feedbackType, setFeedbackType] = useState<'feedback' | 'bug' | 'feature'>('feedback');
 
   const inviteUrl = useMemo(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -162,6 +196,7 @@ export function ProfileView({
     setEditPhone(user.phone || '');
     setEditEmail(user.email || '');
     setEditLang(user.language || 'en');
+    setEditGender(user.gender || 'brother');
     setShowEdit(true);
   };
 
@@ -180,6 +215,7 @@ export function ProfileView({
         phone: editPhone.trim(),
         email: editEmail.trim(),
         language: editLang,
+        gender: editGender,
       });
       setShowEdit(false);
     } finally {
@@ -254,15 +290,15 @@ export function ProfileView({
     'w-full min-h-[54px] px-4 flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-surface-muted)]/70 active:bg-[var(--bg-surface-muted)] cursor-pointer';
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-[var(--bg-canvas)] pb-24 lg:pb-12">
-      <div className="max-w-[560px] mx-auto px-4 pt-4 sm:pt-7 space-y-5">
+    <div className="flex-1 h-full overflow-y-auto chat-canvas-surface pb-24 lg:pb-12">
+      <div className="max-w-[560px] mx-auto px-4 pt-4 sm:pt-7 space-y-5 animate-panel-in">
         {/* Top Floating Action Row (WhatsApp iOS reference) */}
         <div className="flex items-start justify-between gap-3">
           <button
             type="button"
             onClick={onOpenSearch}
             aria-label="Search chats and contacts"
-            className="w-11 h-11 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xs flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer shrink-0"
+            className="w-11 h-11 rounded-full surface-card flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer shrink-0"
           >
             <Search className="w-[19px] h-[19px]" />
           </button>
@@ -325,6 +361,13 @@ export function ProfileView({
             </button>
           </div>
           <p className="text-xs text-[var(--text-muted)] font-mono truncate px-2">{subtitle}</p>
+          {user.gender && (
+            <div className="pt-0.5 flex justify-center">
+              <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-green-soft)] text-[var(--accent-green)] text-[11px] font-semibold">
+                {user.gender === 'sister' ? 'Sister' : 'Brother'}
+              </span>
+            </div>
+          )}
           {user.bio && (
             <p className="text-[13px] text-[var(--text-secondary)] max-w-xs mx-auto pt-0.5 leading-snug">
               {user.bio}
@@ -372,14 +415,14 @@ export function ProfileView({
         )}
 
         {/* Grouped Card 1: Actions & Sync */}
-        <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden divide-y divide-[var(--border-hairline)] shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="rounded-2xl surface-card overflow-hidden divide-y divide-[var(--border-hairline)]">
           <button type="button" onClick={onOpenContactsSync} className={cardRowClass}>
             <div className="flex items-center gap-3.5 min-w-0">
-              <UserPlus className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
+              <UserPlus className="w-[21px] h-[21px] text-[var(--accent-green)] shrink-0" />
               <div className="min-w-0">
-                <span className="block text-[15px] font-medium text-[var(--text-primary)]">Contacts &amp; Invites</span>
+                <span className="block text-[15px] font-medium text-[var(--text-primary)]">Contacts &amp; Friends</span>
                 <span className="block text-[11.5px] text-[var(--text-muted)] truncate">
-                  Add Brothers &amp; Sisters, sync contacts, or send invite links
+                  View saved Brothers &amp; Sisters, sync phone book, or invite people
                 </span>
               </div>
             </div>
@@ -428,7 +471,7 @@ export function ProfileView({
         </div>
 
         {/* Grouped Card 2: Account, Privacy, Chats, Notifications */}
-        <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden divide-y divide-[var(--border-hairline)] shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className="rounded-2xl surface-card overflow-hidden divide-y divide-[var(--border-hairline)]">
           <button type="button" onClick={openEditModal} className={cardRowClass}>
             <div className="flex items-center gap-3.5 min-w-0">
               <KeyRound className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
@@ -448,7 +491,7 @@ export function ProfileView({
           <button type="button" onClick={() => onNavigate('settings')} className={cardRowClass}>
             <div className="flex items-center gap-3.5 min-w-0">
               <MessageCircle className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
-              <span className="text-[15px] font-medium text-[var(--text-primary)]">Chats &amp; Themes</span>
+              <span className="text-[15px] font-medium text-[var(--text-primary)]">Interact &amp; Themes</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <span className="text-xs text-[var(--text-muted)]">{currentThemeName}</span>
@@ -467,10 +510,24 @@ export function ProfileView({
               ) : (
                 <Moon className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
               )}
-              <span className="text-[15px] font-medium text-[var(--text-primary)]">Appearance</span>
+              <span className="text-[15px] font-medium text-[var(--text-primary)]">Day / Night view</span>
             </div>
             <span className="text-xs text-[var(--text-muted)]">
-              {preferences.darkMode ? 'Dark' : 'Light'}
+              {preferences.darkMode ? 'Night' : 'Day'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onUpdatePreferences({ glassMode: preferences.glassMode === false })}
+            className={cardRowClass}
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <Layers className="w-[21px] h-[21px] text-[var(--accent-green)] shrink-0" />
+              <span className="text-[15px] font-medium text-[var(--text-primary)]">Glass view</span>
+            </div>
+            <span className="text-xs font-semibold text-[var(--accent-green)]">
+              {preferences.glassMode !== false ? 'On' : 'Off'}
             </span>
           </button>
 
@@ -482,12 +539,65 @@ export function ProfileView({
             <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
           </button>
 
-          <button type="button" onClick={onLogout} className={cardRowClass}>
+          <button type="button" onClick={() => setActiveSheet('storage')} className={cardRowClass}>
             <div className="flex items-center gap-3.5 min-w-0">
-              <LogOut className="w-[21px] h-[21px] text-rose-500 shrink-0" />
-              <span className="text-[15px] font-medium text-rose-500">Sign out</span>
+              <ArrowUpDown className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
+              <span className="text-[15px] font-medium text-[var(--text-primary)]">Storage and data</span>
             </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
           </button>
+
+          <button type="button" onClick={() => setActiveSheet('parental')} className={cardRowClass}>
+            <div className="flex items-center gap-3.5 min-w-0">
+              <Shield className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
+              <span className="text-[15px] font-medium text-[var(--text-primary)]">Parental controls</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          </button>
+        </div>
+
+        {/* Standalone Rounded Cards matching WhatsApp reference */}
+        <div className="space-y-3.5">
+          <div className="rounded-[28px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <button
+              type="button"
+              onClick={() => (onOpenInvite ? onOpenInvite() : onOpenContactsSync())}
+              className="w-full min-h-[56px] px-5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-surface-muted)]/70 active:bg-[var(--bg-surface-muted)] cursor-pointer"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <Heart className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
+                <span className="text-[15px] font-medium text-[var(--text-primary)]">Invite a friend</span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+            </button>
+          </div>
+
+          <div className="rounded-[28px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <button
+              type="button"
+              onClick={() => setActiveSheet('help')}
+              className="w-full min-h-[56px] px-5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-surface-muted)]/70 active:bg-[var(--bg-surface-muted)] cursor-pointer"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <HelpCircle className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
+                <span className="text-[15px] font-medium text-[var(--text-primary)]">Help and feedback</span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+            </button>
+          </div>
+
+          <div className="rounded-[28px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <button
+              type="button"
+              onClick={onLogout}
+              className="w-full min-h-[56px] px-5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-surface-muted)]/70 active:bg-[var(--bg-surface-muted)] cursor-pointer"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <LogOut className="w-[21px] h-[21px] text-rose-500 shrink-0" />
+                <span className="text-[15px] font-medium text-rose-500">Sign out</span>
+              </div>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -678,6 +788,29 @@ export function ProfileView({
               </div>
 
               <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">Registered as</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {([
+                    ['brother', 'Brother (Male)'],
+                    ['sister', 'Sister (Female)'],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setEditGender(val)}
+                      className={`h-10 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                        editGender === val
+                          ? 'bg-[var(--accent-green-soft)] border-[var(--accent-green)] text-[var(--accent-green)]'
+                          : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">Preferred language</label>
                 <select
                   value={editLang}
@@ -701,6 +834,301 @@ export function ProfileView({
                 <span>{saving ? 'Saving…' : 'Save & Sync Profile'}</span>
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Storage and data modal */}
+      {activeSheet === 'storage' && (
+        <div
+          role="dialog"
+          aria-label="Storage and data settings"
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-[var(--text-primary)]">Storage and data</h3>
+              <button
+                type="button"
+                onClick={() => setActiveSheet(null)}
+                aria-label="Close storage settings"
+                className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">Cloud Media Vault</p>
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5">Unlimited encrypted storage · up to 2 GB per file</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSheet(null);
+                    onNavigate('vault');
+                  }}
+                  className="h-9 px-3.5 rounded-xl accent-gradient-bg text-white text-xs font-semibold shrink-0 cursor-pointer"
+                >
+                  Open Vault
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">Network &amp; media</p>
+                {(
+                  [
+                    ['lowDataCalls', 'Use less data for calls', 'Reduce bandwidth on voice & video calls'],
+                    ['autoPhotos', 'Auto-download photos', 'Save incoming images automatically'],
+                    ['autoVideos', 'Auto-download videos', 'Download videos automatically when opened'],
+                    ['autoDocs', 'Auto-download documents', 'Cache shared files and PDFs automatically'],
+                  ] as const
+                ).map(([key, title, desc]) => {
+                  const enabled = storageSettings[key];
+                  return (
+                    <div key={key} className="flex items-center justify-between gap-3 py-1">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[var(--text-primary)]">{title}</p>
+                        <p className="text-xs text-[var(--text-muted)]">{desc}</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        onClick={() => {
+                          const next = { ...storageSettings, [key]: !enabled };
+                          setStorageSettings(next);
+                          try {
+                            localStorage.setItem('interactive_storage_settings', JSON.stringify(next));
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                        className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                          enabled ? 'bg-[var(--accent-green)]' : 'bg-[var(--border-strong)]'
+                        }`}
+                      >
+                        <span
+                          className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                            enabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    localStorage.removeItem('interactive_passkey_dismissed');
+                  } catch {
+                    // ignore
+                  }
+                  onToast('Local app cache cleared.');
+                  setActiveSheet(null);
+                }}
+                className="w-full h-11 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] text-sm font-semibold text-rose-500 inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Clear local cache</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Parental controls modal */}
+      {activeSheet === 'parental' && (
+        <div
+          role="dialog"
+          aria-label="Parental controls"
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-[var(--text-primary)]">Parental controls</h3>
+              <button
+                type="button"
+                onClick={() => setActiveSheet(null)}
+                aria-label="Close parental controls"
+                className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                Keep your account and family conversations safe with contact limits, media filters, and an optional settings PIN.
+              </p>
+
+              <div className="space-y-3">
+                {(
+                  [
+                    ['restrictUnknown', 'Block unknown callers & invites', 'Only contacts you add can start chats or calls'],
+                    ['safeMedia', 'Safe media preview', 'Blur photos and videos from unverified senders'],
+                    ['requirePin', 'Require control PIN', 'Protect parental controls with a 4-digit PIN'],
+                  ] as const
+                ).map(([key, title, desc]) => {
+                  const enabled = parentalSettings[key];
+                  return (
+                    <div key={key} className="flex items-center justify-between gap-3 py-1">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[var(--text-primary)]">{title}</p>
+                        <p className="text-xs text-[var(--text-muted)]">{desc}</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        onClick={() => setParentalSettings((prev) => ({ ...prev, [key]: !enabled }))}
+                        className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                          enabled ? 'bg-[var(--accent-green)]' : 'bg-[var(--border-strong)]'
+                        }`}
+                      >
+                        <span
+                          className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                            enabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {parentalSettings.requirePin && (
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">4-digit PIN</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={parentalSettings.pin}
+                    onChange={(e) =>
+                      setParentalSettings((prev) => ({ ...prev, pin: e.target.value.replace(/\D/g, '').slice(0, 4) }))
+                    }
+                    placeholder="••••"
+                    className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm font-mono tracking-[0.35em] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+                  />
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (parentalSettings.requirePin && parentalSettings.pin.length !== 4) {
+                    onToast('Enter a 4-digit PIN to enable PIN protection.');
+                    return;
+                  }
+                  try {
+                    localStorage.setItem('interactive_parental_settings', JSON.stringify(parentalSettings));
+                  } catch {
+                    // ignore
+                  }
+                  onToast('Parental controls saved on this device.');
+                  setActiveSheet(null);
+                }}
+                className="w-full h-11 rounded-xl accent-gradient-bg text-white text-sm font-semibold cursor-pointer"
+              >
+                Save Controls
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Help and feedback modal */}
+      {activeSheet === 'help' && (
+        <div
+          role="dialog"
+          aria-label="Help and feedback"
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-[var(--text-primary)]">Help and feedback</h3>
+              <button
+                type="button"
+                onClick={() => setActiveSheet(null)}
+                aria-label="Close help and feedback"
+                className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">Quick answers</p>
+                <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] text-xs">
+                  <div className="p-3">
+                    <p className="font-semibold text-[var(--text-primary)]">Adding contacts &amp; starting chats</p>
+                    <p className="text-[var(--text-muted)] mt-0.5">Open Contacts &amp; Invites to add people by phone or email, sync phone numbers, or share your invite link.</p>
+                  </div>
+                  <div className="p-3">
+                    <p className="font-semibold text-[var(--text-primary)]">Creating Interactions</p>
+                    <p className="text-[var(--text-muted)] mt-0.5">Encrypted Interactions support 2 to 500 members with real-time translation, calling, and file sharing up to 2 GB.</p>
+                  </div>
+                  <div className="p-3">
+                    <p className="font-semibold text-[var(--text-primary)]">24-hour status updates</p>
+                    <p className="text-[var(--text-muted)] mt-0.5">Tap the green + next to your name or open Updates to post photos, videos, or text statuses.</p>
+                  </div>
+                </div>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!feedbackText.trim()) {
+                    onToast('Please enter a short message before sending.');
+                    return;
+                  }
+                  setFeedbackText('');
+                  onToast('Thanks for your feedback!');
+                  setActiveSheet(null);
+                }}
+                className="space-y-3"
+              >
+                <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">Send feedback</p>
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
+                  {([
+                    ['feedback', 'General'],
+                    ['bug', 'Report bug'],
+                    ['feature', 'Idea'],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setFeedbackType(key)}
+                      className={`h-8 rounded-lg text-xs font-medium cursor-pointer ${
+                        feedbackType === key
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={3}
+                  value={feedbackText}
+                  onChange={(e) => setFeedbackText(e.target.value)}
+                  placeholder="Share how we can improve interactive…"
+                  className="w-full p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35 resize-none"
+                />
+                <button
+                  type="submit"
+                  className="w-full h-11 rounded-xl accent-gradient-bg text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>Submit Feedback</span>
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       )}

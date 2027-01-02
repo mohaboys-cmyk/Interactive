@@ -13,10 +13,26 @@ export interface UserProfile {
   avatarUrl: string;
   language: string;
   bio: string;
+  gender?: 'brother' | 'sister';
   publicKeyJwk?: JsonWebKey;
   lastSeen: number;
   online?: boolean;
   isSeedContact?: boolean;
+}
+
+export function friendTitleLabel(genderOrRel?: string | null): 'Brother' | 'Sister' | '' {
+  if (genderOrRel === 'brother') return 'Brother';
+  if (genderOrRel === 'sister') return 'Sister';
+  return '';
+}
+
+export function formatFriendDisplayName(name: string, genderOrRel?: string | null): string {
+  const title = friendTitleLabel(genderOrRel);
+  if (!title) return name;
+  const trimmed = name.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('brother ') || lower.startsWith('sister ')) return trimmed;
+  return `${title} ${trimmed}`;
 }
 
 export interface AttachmentMeta {
@@ -117,6 +133,7 @@ export interface UserPreferences {
   readReceipts: boolean;
   defaultDisappearing: DisappearingOption;
   compactMode: boolean;
+  glassMode?: boolean;
 }
 
 export type StoryType = 'text' | 'image' | 'video';

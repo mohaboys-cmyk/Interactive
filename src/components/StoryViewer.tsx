@@ -12,6 +12,7 @@ export function StoryViewer({
   onToggleLike,
   onReply,
   onDeleteStory,
+  onViewProfile,
 }: {
   groups: StoryGroup[];
   initialGroupIndex: number;
@@ -21,6 +22,7 @@ export function StoryViewer({
   onToggleLike: (storyId: string) => void;
   onReply: (userId: string, userName: string, text: string) => void;
   onDeleteStory: (storyId: string) => void;
+  onViewProfile?: (userId: string, userName: string, userAvatar?: string) => void;
 }) {
   const [groupIdx, setGroupIdx] = useState(initialGroupIndex);
   const [itemIdx, setItemIdx] = useState(0);
@@ -29,6 +31,7 @@ export function StoryViewer({
   const [muted, setMuted] = useState(false);
   const [replyText, setReplyText] = useState('');
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const progressRef = useRef(0);
 
   const group = groups[groupIdx];
   const item = group?.items[itemIdx];
@@ -39,24 +42,27 @@ export function StoryViewer({
       return;
     }
     onMarkViewed(item.id);
+    progressRef.current = 0;
     setProgress(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupIdx, itemIdx, item?.id]);
 
-  // Auto-advance timer for photo & text stories (5s each)
+  // Auto-advance timer for photo & text stories (5.5s each)
   useEffect(() => {
     if (!item || paused || item.type === 'video') return;
     const stepMs = 50;
     const totalMs = 5500;
     const t = window.setInterval(() => {
-      setProgress((prev) => {
-        const next = prev + (stepMs / totalMs) * 100;
-        if (next >= 100) {
-          advance();
-          return 0;
-        }
-        return next;
-      });
+      const next = progressRef.current + (stepMs / totalMs) * 100;
+      if (next >= 100) {
+        window.clearInterval(t);
+        progressRef.current = 0;
+        setProgress(100);
+        advance();
+      } else {
+        progressRef.current = next;
+        setProgress(next);
+      }
     }, stepMs);
     return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -192,7 +198,16 @@ export function StoryViewer({
           </div>
 
           <div className="flex items-center justify-between gap-2 text-white">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (onViewProfile) {
+                  onClose();
+                  onViewProfile(group.userId, group.userName, group.userAvatar);
+                }
+              }}
+              className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-85 transition-opacity cursor-pointer"
+            >
               <Avatar name={group.userName} src={group.userAvatar} size={36} className="ring-1 ring-white/50" />
               <div className="min-w-0">
                 <p className="text-sm font-semibold truncate drop-shadow-xs">{group.userName}</p>
@@ -200,7 +215,7 @@ export function StoryViewer({
                   {formatRelativeTime(item.createdAt)} · {hoursLeft}h left
                 </p>
               </div>
-            </div>
+            </button>
 
             <div className="flex items-center gap-1 shrink-0">
               {item.type === 'video' && (

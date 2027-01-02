@@ -11,6 +11,7 @@ import {
   Trash2,
   Check,
   Download,
+  Layers,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import {
@@ -63,10 +64,10 @@ export function SettingsView({
   };
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-[var(--bg-canvas)] px-4 py-6 sm:px-8 lg:px-10 pb-24 lg:pb-10">
-      <div className="max-w-4xl mx-auto space-y-6">
+    <div className="flex-1 h-full overflow-y-auto chat-canvas-surface px-4 py-6 sm:px-8 lg:px-10 pb-24 lg:pb-10">
+      <div className="max-w-4xl mx-auto space-y-6 animate-panel-in">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-[var(--text-primary)]">
             Settings &amp; Sync
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">
@@ -75,7 +76,7 @@ export function SettingsView({
         </div>
 
         {/* Profile */}
-        <section className="p-5 sm:p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-4">
+        <section className="p-5 sm:p-6 rounded-2xl surface-card space-y-4">
           <div className="flex items-center gap-4">
             <Avatar name={user.name} src={user.avatarUrl} size={56} online />
             <div className="min-w-0">
@@ -124,23 +125,55 @@ export function SettingsView({
           </div>
         </section>
 
-        {/* Appearance & Custom Themes */}
-        <section className="p-5 sm:p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-5">
-          <div className="flex items-center justify-between gap-4">
+        {/* Appearance, Glass View & Custom Themes */}
+        <section className="p-5 sm:p-6 rounded-2xl surface-card space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h2 className="font-display text-base font-bold text-[var(--text-primary)]">Appearance &amp; Themes</h2>
+              <h2 className="font-display text-base font-bold text-[var(--text-primary)]">Appearance, Glass &amp; Themes</h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Pick a green &amp; blue palette and toggle light or dark mode across devices.
+                Switch between Day and Night views, toggle Glass View, and pick a green &amp; blue palette.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onUpdatePreferences({ darkMode: !preferences.darkMode })}
-              className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] hover:border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              {preferences.darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-[var(--accent-blue)]" />}
-              <span>{preferences.darkMode ? 'Light mode' : 'Dark mode'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)]">
+                <button
+                  type="button"
+                  onClick={() => onUpdatePreferences({ darkMode: false })}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    !preferences.darkMode
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Day</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdatePreferences({ darkMode: true })}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    preferences.darkMode
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                  <span>Night</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdatePreferences({ glassMode: preferences.glassMode === false })}
+                className={`h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  preferences.glassMode !== false
+                    ? 'border-[var(--accent-green)] bg-[var(--accent-green-soft)] text-[var(--accent-green)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <Layers className="w-4 h-4" />
+                <span>{preferences.glassMode !== false ? 'Glass View On' : 'Classic View'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

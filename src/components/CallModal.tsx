@@ -13,6 +13,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
+import callBackdropDarkImg from '../assets/images/chat_canvas_dark_1798880925945.jpg';
 import { formatDuration } from '../types';
 
 export interface ActiveCallState {
@@ -44,10 +45,14 @@ export function CallModal({
 }) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const pendingOfferRef = useRef<{ sdp: RTCSessionDescriptionInit; fromUserId?: string } | null>(null);
+  const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
 
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(call.callType === 'voice');
@@ -63,69 +68,155 @@ export function CallModal({
     return () => clearInterval(t);
   }, [call.status]);
 
+  const attachRemoteStream = () => {
+    const stream = remoteStreamRef.current;
+    if (!stream) return;
+    if (remoteAudioRef.current && remoteAudioRef.current.srcObject !== stream) {
+      remoteAudioRef.current.srcObject = stream;
+      remoteAudioRef.current.play().catch(() => {});
+    }
+    if (remoteVideoRef.current && remoteVideoRef.current.srcObject !== stream) {
+      remoteVideoRef.current.srcObject = stream;
+      remoteVideoRef.current.play().catch(() => {});
+    }
+  };
+
+  useEffect(() => {
+    if (hasRemoteVideo) attachRemoteStream();
+  }, [hasRemoteVideo]);
+
+  const processOffer = async (
+    pc: RTCPeerConnection,
+    sdp: RTCSessionDescriptionInit,
+    fromUserId?: string
+  ) => {
+    await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    while (pendingIceRef.current.length > 0) {
+      const ice = pendingIceRef.current.shift();
+      if (ice) {
+        await pc.addIceCandidate(new RTCIceCandidate(ice)).catch(() => {});
+      }
+    }
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    wsSend('call:answer', {
+      conversationId: call.conversationId,
+      targetUserId: fromUserId || call.fromUserId || call.targetUserId,
+      sdp: answer,
+    });
+  };
+
+  const sendOffer = async (pc: RTCPeerConnection, targetUserId?: string) => {
+    const offer = await pc.createOffer({
+      offerToReceiveAudio: true,
+      offerToReceiveVideo: call.callType !== 'voice',
+    });
+    await pc.setLocalDescription(offer);
+    wsSend('call:offer', {
+      conversationId: call.conversationId,
+      targetUserId: targetUserId || call.targetUserId || call.fromUserId,
+      callType: call.callType,
+      sdp: offer,
+    });
+  };
+
   // Setup local media + RTCPeerConnection when call becomes active or outgoing
   useEffect(() => {
     if (call.status === 'ringing' && call.direction === 'incoming') return;
     let cancelled = false;
 
     const initMediaAndPeer = async () => {
+      let stream: MediaStream | null = null;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
+        stream = await navigator.mediaDevices.getUserMedia({
           audio: true,
-          video: call.callType !== 'voice',
+          video: call.callType !== 'voice' ? { facingMode: 'user' } : false,
         });
-        if (cancelled) {
-          stream.getTracks().forEach((tr) => tr.stop());
-          return;
+      } catch {
+        // Fallback to audio-only when camera is unavailable on a video call
+        if (call.callType !== 'voice') {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            setCamOff(true);
+            setMediaNotice('Camera unavailable — continuing with voice audio.');
+          } catch {
+            setMediaNotice(
+              'Camera or microphone permission was unavailable. Call room stays open with encrypted signaling.'
+            );
+          }
+        } else {
+          setMediaNotice(
+            'Microphone permission was unavailable. Call room stays open with encrypted signaling.'
+          );
         }
+      }
+
+      if (cancelled) {
+        stream?.getTracks().forEach((tr) => tr.stop());
+        return;
+      }
+
+      if (stream) {
         localStreamRef.current = stream;
-        if (localVideoRef.current && call.callType !== 'voice') {
+        if (localVideoRef.current && stream.getVideoTracks().length > 0) {
           localVideoRef.current.srcObject = stream;
+          localVideoRef.current.play().catch(() => {});
         }
+      }
 
-        const pc = new RTCPeerConnection({
-          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-        });
-        pcRef.current = pc;
+      const pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+        ],
+      });
+      pcRef.current = pc;
 
-        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      stream?.getTracks().forEach((track) => pc.addTrack(track, stream!));
 
-        pc.ontrack = (ev) => {
-          const [remoteStream] = ev.streams;
-          if (remoteStream && remoteVideoRef.current) {
-            remoteVideoRef.current.srcObject = remoteStream;
-            setHasRemoteVideo(remoteStream.getVideoTracks().length > 0);
-          }
+      pc.ontrack = (ev) => {
+        const incomingStream = ev.streams[0] || new MediaStream([ev.track]);
+        if (!remoteStreamRef.current) {
+          remoteStreamRef.current = incomingStream;
+        } else if (!remoteStreamRef.current.getTracks().some((t) => t.id === ev.track.id)) {
+          remoteStreamRef.current.addTrack(ev.track);
+        }
+        const checkVideo = () => {
+          const activeVideo =
+            remoteStreamRef.current?.getVideoTracks().some((t) => t.readyState === 'live') || false;
+          setHasRemoteVideo(activeVideo);
         };
+        checkVideo();
+        ev.track.onunmute = checkVideo;
+        ev.track.onended = checkVideo;
+        attachRemoteStream();
+      };
 
-        pc.onicecandidate = (ev) => {
-          if (ev.candidate) {
-            wsSend('call:ice', {
-              conversationId: call.conversationId,
-              targetUserId: call.fromUserId || call.targetUserId,
-              candidate: ev.candidate,
-            });
-          }
-        };
-
-        if (call.direction === 'outgoing') {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          wsSend('call:offer', {
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          wsSend('call:ice', {
             conversationId: call.conversationId,
-            targetUserId: call.targetUserId,
-            callType: call.callType,
-            sdp: offer,
+            targetUserId: call.fromUserId || call.targetUserId,
+            candidate: ev.candidate,
           });
         }
+      };
 
-        if (call.callType === 'screen') {
-          void toggleScreenShare();
+      try {
+        // Flush any offer that arrived while ringing/waiting for mic permission
+        if (pendingOfferRef.current) {
+          const queued = pendingOfferRef.current;
+          pendingOfferRef.current = null;
+          await processOffer(pc, queued.sdp, queued.fromUserId);
+        } else if (call.direction === 'outgoing') {
+          await sendOffer(pc);
         }
-      } catch {
-        setMediaNotice(
-          'Camera or microphone permission was unavailable. Call room stays open with encrypted signaling.'
-        );
+      } catch (err) {
+        console.error('Initial WebRTC negotiation error:', err);
+      }
+
+      if (call.callType === 'screen') {
+        void toggleScreenShare();
       }
     };
 
@@ -137,39 +228,64 @@ export function CallModal({
       pcRef.current = null;
       localStreamRef.current?.getTracks().forEach((tr) => tr.stop());
       localStreamRef.current = null;
+      remoteStreamRef.current = null;
       screenStreamRef.current?.getTracks().forEach((tr) => tr.stop());
       screenStreamRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [call.status === 'ringing' && call.direction === 'incoming']);
 
-  // Handle incoming WebRTC signaling messages
+  // Handle incoming WebRTC signaling messages (with buffering so nothing is dropped)
   useEffect(() => {
-    if (!remoteSignal || !pcRef.current) return;
-    const pc = pcRef.current;
+    if (!remoteSignal) return;
     const { event, payload } = remoteSignal;
+    const pc = pcRef.current;
 
     const handle = async () => {
       try {
         if (event === 'call:offer' && payload.sdp) {
+          const sdp = payload.sdp as RTCSessionDescriptionInit;
+          const fromUserId = typeof payload.fromUserId === 'string' ? payload.fromUserId : undefined;
+          if (!pc) {
+            pendingOfferRef.current = { sdp, fromUserId };
+            return;
+          }
+          await processOffer(pc, sdp, fromUserId);
+        } else if (event === 'call:accept' && call.direction === 'outgoing' && pc) {
+          // Re-send offer once callee explicitly accepts so handshake always completes
+          const fromUserId = typeof payload.fromUserId === 'string' ? payload.fromUserId : undefined;
+          if (pc.signalingState === 'stable' && !pc.currentRemoteDescription) {
+            await sendOffer(pc, fromUserId);
+          } else if (pc.signalingState === 'have-local-offer' && pc.localDescription) {
+            wsSend('call:offer', {
+              conversationId: call.conversationId,
+              targetUserId: fromUserId || call.targetUserId,
+              callType: call.callType,
+              sdp: pc.localDescription,
+            });
+          }
+        } else if (event === 'call:answer' && payload.sdp && pc) {
           await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp as RTCSessionDescriptionInit));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          wsSend('call:answer', {
-            conversationId: call.conversationId,
-            targetUserId: payload.fromUserId,
-            sdp: answer,
-          });
-        } else if (event === 'call:answer' && payload.sdp) {
-          await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp as RTCSessionDescriptionInit));
+          while (pendingIceRef.current.length > 0) {
+            const ice = pendingIceRef.current.shift();
+            if (ice) {
+              await pc.addIceCandidate(new RTCIceCandidate(ice)).catch(() => {});
+            }
+          }
         } else if (event === 'call:ice' && payload.candidate) {
-          await pc.addIceCandidate(new RTCIceCandidate(payload.candidate as RTCIceCandidateInit));
+          const candidate = payload.candidate as RTCIceCandidateInit;
+          if (!pc || !pc.remoteDescription) {
+            pendingIceRef.current.push(candidate);
+            return;
+          }
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
         }
       } catch (err) {
         console.error('WebRTC signal error:', err);
       }
     };
     void handle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteSignal, call.conversationId, wsSend]);
 
   const toggleMute = () => {
@@ -186,11 +302,18 @@ export function CallModal({
     const nextOff = !camOff;
     if (!nextOff && stream && stream.getVideoTracks().length === 0) {
       try {
-        const vid = await navigator.mediaDevices.getUserMedia({ video: true });
+        const vid = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
         const track = vid.getVideoTracks()[0];
         stream.addTrack(track);
-        pcRef.current?.addTrack(track, stream);
-        if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+        const pc = pcRef.current;
+        if (pc) {
+          pc.addTrack(track, stream);
+          await sendOffer(pc);
+        }
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+          localVideoRef.current.play().catch(() => {});
+        }
         setCamOff(false);
       } catch {
         setMediaNotice('Unable to access camera device.');
@@ -221,7 +344,10 @@ export function CallModal({
       if (pcRef.current && track) {
         const sender = pcRef.current.getSenders().find((s) => s.track?.kind === 'video');
         if (sender) await sender.replaceTrack(track);
-        else pcRef.current.addTrack(track, display);
+        else {
+          pcRef.current.addTrack(track, display);
+          await sendOffer(pcRef.current);
+        }
       }
       track.onended = () => {
         setSharingScreen(false);
@@ -240,10 +366,21 @@ export function CallModal({
     <div
       role="dialog"
       aria-label={`${call.callType} call with ${call.title}`}
-      className="fixed inset-0 z-50 bg-[#051016]/96 backdrop-blur-md text-white flex flex-col justify-between p-5 sm:p-8"
+      className="fixed inset-0 z-50 bg-[#051016] text-white flex flex-col justify-between p-5 sm:p-8 overflow-hidden"
     >
+      <img
+        src={callBackdropDarkImg}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        className="absolute inset-0 w-full h-full object-cover opacity-70 pointer-events-none"
+      />
+      <div className="absolute inset-0 bg-gradient-to-b from-[#041016]/70 via-[#05131b]/55 to-[#041016]/85 pointer-events-none" />
+      {/* Permanently mounted remote audio element for reliable cross-browser voice/video sound */}
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
       {/* Top Bar */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="relative z-10 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <div className="inline-flex items-center gap-1.5 text-xs text-emerald-300 font-medium">
             <ShieldCheck className="w-4 h-4 shrink-0" />
@@ -263,7 +400,7 @@ export function CallModal({
       </div>
 
       {/* Main Stage */}
-      <div className="flex-1 flex flex-col items-center justify-center relative my-6 min-h-0">
+      <div className="relative z-10 flex-1 flex flex-col items-center justify-center my-6 min-h-0">
         {sharingScreen ? (
           <div className="w-full max-w-4xl h-full max-h-[62vh] rounded-2xl overflow-hidden border border-white/15 bg-black relative">
             <video ref={screenVideoRef} autoPlay playsInline muted className="w-full h-full object-contain" />
@@ -273,25 +410,28 @@ export function CallModal({
             </div>
           </div>
         ) : (
-          <div className="flex flex-col items-center text-center">
-            {hasRemoteVideo && (
-              <video
-                ref={remoteVideoRef}
-                autoPlay
-                playsInline
-                className="w-full max-w-3xl max-h-[55vh] rounded-2xl border border-white/15 object-cover mb-4"
-              />
+          <div className="flex flex-col items-center text-center w-full max-w-3xl">
+            <video
+              ref={remoteVideoRef}
+              autoPlay
+              playsInline
+              muted
+              className={`w-full max-h-[55vh] rounded-2xl border border-white/15 bg-black object-cover mb-4 ${
+                hasRemoteVideo ? 'block' : 'hidden'
+              }`}
+            />
+            {!hasRemoteVideo && (
+              <div className="relative">
+                <div className="absolute -inset-4 rounded-full bg-gradient-to-tr from-emerald-500/25 to-sky-500/25 blur-xl" />
+                <Avatar
+                  name={call.fromUserName || call.title}
+                  src={call.fromUserAvatar || call.avatarUrl}
+                  size={112}
+                  className="relative ring-2 ring-white/25"
+                />
+              </div>
             )}
-            <div className="relative">
-              <div className="absolute -inset-4 rounded-full bg-gradient-to-tr from-emerald-500/25 to-sky-500/25 blur-xl" />
-              <Avatar
-                name={call.fromUserName || call.title}
-                src={call.fromUserAvatar || call.avatarUrl}
-                size={112}
-                className="relative ring-2 ring-white/25"
-              />
-            </div>
-            <h2 className="mt-5 font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em]">
+            <h2 className="mt-4 font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em]">
               {call.fromUserName || call.title}
             </h2>
             <p className="mt-1.5 text-sm text-white/70">
@@ -330,7 +470,7 @@ export function CallModal({
       </div>
 
       {/* Bottom Controls */}
-      <div className="flex flex-col items-center gap-3 pb-safe">
+      <div className="relative z-10 flex flex-col items-center gap-3 pb-safe">
         {isIncomingRinging ? (
           <div className="flex items-center gap-8">
             <button

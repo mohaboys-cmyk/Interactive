@@ -135,7 +135,7 @@ service cloud.firestore {
         && data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 64
         && (!('senderAvatar' in data) || (data.senderAvatar is string && data.senderAvatar.size() <= 512))
-        && data.type in ['text', 'voice', 'file', 'image', 'location', 'system', 'call']
+        && data.type in ['text', 'voice', 'video', 'file', 'image', 'location', 'system', 'call']
         && data.text is string && data.text.size() <= 8000
         && (!('ciphertext' in data) || (data.ciphertext is string && data.ciphertext.size() <= 16000))
         && (!('iv' in data) || (data.iv is string && data.iv.size() <= 64))

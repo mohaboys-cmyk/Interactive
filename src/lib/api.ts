@@ -126,6 +126,7 @@ export async function uploadFileSmart(
   const form = new FormData();
   form.append('file', file, options.name);
   form.append('conversationId', options.conversationId);
+  if (options.mimeType) form.append('mimeType', options.mimeType);
   if (options.durationSec !== undefined) form.append('durationSec', String(options.durationSec));
   if (options.waveform) form.append('waveform', JSON.stringify(options.waveform));
 

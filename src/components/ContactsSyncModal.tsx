@@ -15,10 +15,13 @@ import {
   Mail,
   Trash2,
   Link2,
+  Search,
+  Video,
+  CheckCircle2,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { apiFetch } from '../lib/api';
-import { COUNTRY_CODES, type SyncedContactEntry, type UserProfile } from '../types';
+import { COUNTRY_CODES, formatFriendDisplayName, friendTitleLabel, type SyncedContactEntry, type UserProfile } from '../types';
 
 interface SyncResponse {
   synced: SyncedContactEntry[];
@@ -38,6 +41,15 @@ interface InviteResponse {
   smsUri?: string;
   mailtoUri?: string;
   entry: SyncedContactEntry;
+}
+
+interface LookupResponse {
+  found: boolean;
+  isSelf?: boolean;
+  user?: UserProfile;
+  alreadyContact?: boolean;
+  entry?: SyncedContactEntry;
+  query: string;
 }
 
 type ContactPickerNavigator = Navigator & {
@@ -76,13 +88,17 @@ export function ContactsSyncModal({
   onClose,
   onMessageUser,
   onCallUser,
+  onViewProfile,
+  onContactsChanged,
   onToast,
 }: {
   currentUser: UserProfile;
   initialTab?: 'add' | 'sync' | 'invite';
   onClose: () => void;
   onMessageUser: (user: UserProfile) => void;
-  onCallUser: (user: UserProfile) => void;
+  onCallUser: (user: UserProfile, callType?: 'voice' | 'video') => void;
+  onViewProfile?: (user: UserProfile) => void;
+  onContactsChanged?: () => void;
   onToast: (msg: string) => void;
 }) {
   const [tab, setTab] = useState<'add' | 'sync' | 'invite'>(initialTab);
@@ -91,7 +107,6 @@ export function ContactsSyncModal({
   const [submitting, setSubmitting] = useState(false);
   const [matched, setMatched] = useState<SyncedContactEntry[]>([]);
   const [unregistered, setUnregistered] = useState<SyncedContactEntry[]>([]);
-  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
 
   // Add Contact form state
   const [addName, setAddName] = useState('');
@@ -108,6 +123,13 @@ export function ContactsSyncModal({
   const [invitePhone, setInvitePhone] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
 
+  // Find friend lookup state
+  const [lookupMethod, setLookupMethod] = useState<'phone' | 'email'>('phone');
+  const [lookupCountryCode, setLookupCountryCode] = useState('+1');
+  const [lookupValue, setLookupValue] = useState('');
+  const [lookingUp, setLookingUp] = useState(false);
+  const [lookupResult, setLookupResult] = useState<LookupResponse | null>(null);
+
   const [activeInvite, setActiveInvite] = useState<InviteResponse | null>(null);
   const [invitingId, setInvitingId] = useState<string | null>(null);
   const [addingUserId, setAddingUserId] = useState<string | null>(null);
@@ -121,13 +143,9 @@ export function ContactsSyncModal({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [syncRes, contactsRes] = await Promise.all([
-        apiFetch<SyncResponse>('/api/contacts/synced'),
-        apiFetch<{ contacts: UserProfile[] }>('/api/contacts').catch(() => ({ contacts: [] as UserProfile[] })),
-      ]);
+      const syncRes = await apiFetch<SyncResponse>('/api/contacts/synced');
       setMatched(syncRes.matched);
       setUnregistered(syncRes.unregistered);
-      setAllUsers(contactsRes.contacts);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to load contacts.');
     } finally {
@@ -138,16 +156,6 @@ export function ContactsSyncModal({
   useEffect(() => {
     void loadData();
   }, [loadData]);
-
-  const matchedUserIds = useMemo(
-    () => new Set(matched.map((m) => m.matchedUser?.id).filter(Boolean) as string[]),
-    [matched]
-  );
-
-  const discoverUsers = useMemo(
-    () => allUsers.filter((u) => !matchedUserIds.has(u.id)),
-    [allUsers, matchedUserIds]
-  );
 
   const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -166,9 +174,10 @@ export function ContactsSyncModal({
       });
       setMatched(res.matched);
       setUnregistered(res.unregistered);
-      const addedLabel = relationship === 'brother' ? 'Brother' : relationship === 'sister' ? 'Sister' : 'Contact';
+      onContactsChanged?.();
+      const addedLabel = friendTitleLabel(res.matchedUser?.gender || res.entry?.relationship) || 'Contact';
       if (res.matchedUser) {
-        onToast(`Added ${res.matchedUser.name} as a ${addedLabel}!`);
+        onToast(`Added ${formatFriendDisplayName(res.matchedUser.name, res.matchedUser.gender || res.entry?.relationship)} as a ${addedLabel}!`);
       } else if (res.entry && res.inviteUrl) {
         const message = `${currentUser.name} invited you to chat, call, join Interactions, and share media securely on interactive. Register now: ${res.inviteUrl}`;
         const phone = res.entry.phone;
@@ -194,7 +203,27 @@ export function ContactsSyncModal({
     }
   };
 
-  const handleQuickAddRegistered = async (u: UserProfile, rel: 'brother' | 'sister') => {
+  const handleLookupFriend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = lookupValue.trim();
+    if (!raw) return;
+    setLookingUp(true);
+    setLookupResult(null);
+    try {
+      const params = new URLSearchParams({ q: raw });
+      if (lookupMethod === 'phone' && !raw.startsWith('+')) {
+        params.set('countryCode', lookupCountryCode);
+      }
+      const res = await apiFetch<LookupResponse>(`/api/contacts/lookup?${params.toString()}`);
+      setLookupResult(res);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Lookup failed.');
+    } finally {
+      setLookingUp(false);
+    }
+  };
+
+  const handleQuickAddRegistered = async (u: UserProfile, rel: 'brother' | 'sister' | 'contact') => {
     setAddingUserId(u.id);
     try {
       const res = await apiFetch<AddContactResponse>('/api/contacts/add', {
@@ -203,7 +232,12 @@ export function ContactsSyncModal({
       });
       setMatched(res.matched);
       setUnregistered(res.unregistered);
-      onToast(`Added ${u.name} as a ${rel === 'brother' ? 'Brother' : 'Sister'}.`);
+      onContactsChanged?.();
+      setLookupResult((prev) =>
+        prev?.user?.id === u.id ? { ...prev, alreadyContact: true, entry: res.entry } : prev
+      );
+      const lbl = friendTitleLabel(u.gender || res.entry?.relationship || rel) || 'Contact';
+      onToast(`Added ${formatFriendDisplayName(u.name, u.gender || res.entry?.relationship || rel)} as a ${lbl}.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not add user.');
     } finally {
@@ -216,6 +250,7 @@ export function ContactsSyncModal({
       const res = await apiFetch<SyncResponse>(`/api/contacts/synced/${id}`, { method: 'DELETE' });
       setMatched(res.matched);
       setUnregistered(res.unregistered);
+      onContactsChanged?.();
       onToast('Contact removed.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not remove contact.');
@@ -235,6 +270,7 @@ export function ContactsSyncModal({
       });
       setMatched(res.matched);
       setUnregistered(res.unregistered);
+      onContactsChanged?.();
       onToast(`Synced ${contacts.length} contact${contacts.length === 1 ? '' : 's'} — ${res.matched.length} on interactive.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Contact sync failed.');
@@ -288,6 +324,7 @@ export function ContactsSyncModal({
       });
       setActiveInvite(res);
       await loadData();
+      onContactsChanged?.();
       onToast('Invite link ready to send!');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not prepare invite link.');
@@ -333,8 +370,7 @@ export function ContactsSyncModal({
     void handleCopy(url, which);
   };
 
-  const relLabel = (rel?: string) =>
-    rel === 'brother' ? 'Brother' : rel === 'sister' ? 'Sister' : '';
+  const relLabel = (rel?: string) => friendTitleLabel(rel);
 
   return (
     <div
@@ -446,6 +482,224 @@ export function ContactsSyncModal({
 
           {tab === 'add' && (
             <div className="space-y-5">
+              {/* Find Friends on interactive by Phone Number or Email */}
+              <form
+                onSubmit={(e) => void handleLookupFriend(e)}
+                className="p-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                    <Search className="w-3.5 h-3.5 text-[var(--accent-blue)]" />
+                    <span>Find friends on interactive</span>
+                  </p>
+                  <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLookupMethod('phone');
+                        setLookupValue('');
+                        setLookupResult(null);
+                      }}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                        lookupMethod === 'phone'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      Number
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLookupMethod('email');
+                        setLookupValue('');
+                        setLookupResult(null);
+                      }}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                        lookupMethod === 'email'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      Email
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  {lookupMethod === 'phone' && (
+                    <select
+                      aria-label="Lookup country code"
+                      value={lookupCountryCode}
+                      onChange={(e) => setLookupCountryCode(e.target.value)}
+                      className="h-10 px-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)]"
+                    >
+                      {COUNTRY_CODES.map((c) => (
+                        <option key={`lu-${c.flag}-${c.code}`} value={c.code}>
+                          {c.flag} {c.code}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type={lookupMethod === 'phone' ? 'tel' : 'email'}
+                    required
+                    value={lookupValue}
+                    onChange={(e) => setLookupValue(e.target.value)}
+                    placeholder={lookupMethod === 'phone' ? 'Enter friend’s phone number' : 'friend@example.com'}
+                    className={`flex-1 min-w-0 h-10 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35 ${
+                      lookupMethod === 'phone' ? 'font-mono' : ''
+                    }`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={lookingUp}
+                    className="h-10 px-3.5 rounded-xl bg-[var(--accent-blue)] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    {lookingUp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                    <span>Find</span>
+                  </button>
+                </div>
+
+                {lookupResult && (
+                  <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3">
+                    {lookupResult.isSelf ? (
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        That’s your own registered {lookupMethod === 'phone' ? 'phone number' : 'email address'}.
+                      </p>
+                    ) : lookupResult.found && lookupResult.user ? (
+                      <div className="space-y-2.5">
+                        {(() => {
+                          const lu = lookupResult.user!;
+                          const luTitle = friendTitleLabel(lu.gender || lookupResult.entry?.relationship);
+                          const luDisplayName = formatFriendDisplayName(lu.name, lu.gender || lookupResult.entry?.relationship);
+                          return (
+                            <>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => onViewProfile?.(lu)}
+                                  className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                                >
+                                  <Avatar
+                                    name={lu.name}
+                                    src={lu.avatarUrl}
+                                    size={42}
+                                    online={Boolean(lu.online)}
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                                      {luDisplayName}
+                                    </p>
+                                    <p className="text-[11px] font-medium text-[var(--accent-green)] inline-flex items-center gap-1">
+                                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                      <span>
+                                        {lookupResult.alreadyContact
+                                          ? `On interactive · Saved as ${luTitle || 'Contact'}`
+                                          : luTitle
+                                          ? `On interactive · ${luTitle}`
+                                          : 'On interactive'}
+                                      </span>
+                                    </p>
+                                    <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
+                                      {[lu.phone, lu.email].filter(Boolean).join(' · ')}
+                                    </p>
+                                  </div>
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onMessageUser(lu)}
+                                  className="flex-1 min-w-[78px] h-8 px-2.5 rounded-lg bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>Message</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onCallUser(lu, 'voice')}
+                                  className="flex-1 min-w-[66px] h-8 px-2.5 rounded-lg bg-[var(--accent-green-soft)] text-[var(--accent-green)] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                  <span>Voice</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onCallUser(lu, 'video')}
+                                  className="flex-1 min-w-[66px] h-8 px-2.5 rounded-lg bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Video className="w-3.5 h-3.5" />
+                                  <span>Video</span>
+                                </button>
+                              </div>
+
+                              {!lookupResult.alreadyContact && (
+                                <div className="pt-1 border-t border-[var(--border-hairline)]">
+                                  {lu.gender ? (
+                                    <button
+                                      type="button"
+                                      disabled={addingUserId === lu.id}
+                                      onClick={() => void handleQuickAddRegistered(lu, lu.gender!)}
+                                      className="w-full h-8 rounded-lg border border-[var(--accent-green)] bg-[var(--accent-green-soft)] text-[11px] font-semibold text-[var(--accent-green)] cursor-pointer disabled:opacity-50"
+                                    >
+                                      + Add as {friendTitleLabel(lu.gender)}
+                                    </button>
+                                  ) : (
+                                    <div className="grid grid-cols-3 gap-1.5">
+                                      {([
+                                        ['brother', '+ Brother'],
+                                        ['sister', '+ Sister'],
+                                        ['contact', '+ Contact'],
+                                      ] as const).map(([rel, label]) => (
+                                        <button
+                                          key={rel}
+                                          type="button"
+                                          disabled={addingUserId === lu.id}
+                                          onClick={() => void handleQuickAddRegistered(lu, rel)}
+                                          className="h-8 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--accent-green)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                                        >
+                                          {label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[var(--text-primary)]">
+                            Not registered on interactive yet
+                          </p>
+                          <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
+                            {lookupResult.query}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleSendInvite({
+                              phone: lookupMethod === 'phone' ? lookupResult.query : undefined,
+                              email: lookupMethod === 'email' ? lookupResult.query : undefined,
+                            })
+                          }
+                          className="h-8 px-3 rounded-lg bg-[var(--accent-green)] text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>Invite</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </form>
+
               {/* Manual Add Contact Form */}
               <form
                 onSubmit={(e) => void handleAddContact(e)}
@@ -562,21 +816,26 @@ export function ContactsSyncModal({
                   <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
                     {matched.map((entry) => {
                       const u = entry.matchedUser!;
-                      const rel = relLabel(entry.relationship);
+                      const rel = relLabel(u.gender || entry.relationship);
+                      const displayName = formatFriendDisplayName(u.name, u.gender || entry.relationship);
                       return (
                         <div key={entry.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
-                          <div className="flex items-center gap-3 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => onViewProfile?.(u)}
+                            className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer hover:opacity-85 transition-opacity"
+                          >
                             <Avatar name={u.name} src={u.avatarUrl} size={40} online={Boolean(u.online)} />
                             <div className="min-w-0">
                               <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                                {u.name}
+                                {displayName}
                                 {rel && <span className="text-[11px] font-medium text-[var(--accent-green)]"> · {rel}</span>}
                               </p>
                               <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
                                 {[entry.phone, entry.email].filter(Boolean).join(' · ')}
                               </p>
                             </div>
-                          </div>
+                          </button>
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
@@ -588,11 +847,19 @@ export function ContactsSyncModal({
                             </button>
                             <button
                               type="button"
-                              onClick={() => onCallUser(u)}
-                              aria-label={`Call ${u.name}`}
+                              onClick={() => onCallUser(u, 'voice')}
+                              aria-label={`Voice call ${u.name}`}
                               className="w-9 h-9 rounded-xl bg-[var(--accent-green-soft)] text-[var(--accent-green)] flex items-center justify-center cursor-pointer hover:opacity-85"
                             >
                               <Phone className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onCallUser(u, 'video')}
+                              aria-label={`Video call ${u.name}`}
+                              className="w-9 h-9 rounded-xl bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] flex items-center justify-center cursor-pointer hover:opacity-85"
+                            >
+                              <Video className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
@@ -606,48 +873,6 @@ export function ContactsSyncModal({
                         </div>
                       );
                     })}
-                  </div>
-                </div>
-              )}
-
-              {/* Registered Members Quick Add */}
-              {!loading && discoverUsers.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] mb-2">
-                    Registered Members
-                  </h4>
-                  <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
-                    {discoverUsers.map((u) => (
-                      <div key={u.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <Avatar name={u.name} src={u.avatarUrl} size={38} online={Boolean(u.online)} />
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{u.name}</p>
-                            <p className="text-[11px] text-[var(--text-muted)] truncate">
-                              {[u.phone, u.email].filter(Boolean).join(' · ') || u.bio}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            disabled={addingUserId === u.id}
-                            onClick={() => void handleQuickAddRegistered(u, 'brother')}
-                            className="h-8 px-2.5 rounded-lg bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] text-[11px] font-semibold cursor-pointer hover:opacity-85 disabled:opacity-50"
-                          >
-                            + Brother
-                          </button>
-                          <button
-                            type="button"
-                            disabled={addingUserId === u.id}
-                            onClick={() => void handleQuickAddRegistered(u, 'sister')}
-                            className="h-8 px-2.5 rounded-lg bg-[var(--accent-green-soft)] text-[var(--accent-green)] text-[11px] font-semibold cursor-pointer hover:opacity-85 disabled:opacity-50"
-                          >
-                            + Sister
-                          </button>
-                        </div>
-                      </div>
-                    ))}
                   </div>
                 </div>
               )}
@@ -711,17 +936,28 @@ export function ContactsSyncModal({
                       <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
                         {matched.map((entry) => {
                           const u = entry.matchedUser!;
+                          const rel = relLabel(u.gender || entry.relationship);
+                          const displayName = formatFriendDisplayName(u.name, u.gender || entry.relationship);
                           return (
                             <div key={entry.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
-                              <div className="flex items-center gap-3 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => onViewProfile?.(u)}
+                                className="flex items-center gap-3 min-w-0 flex-1 text-left hover:opacity-85 transition-opacity cursor-pointer"
+                              >
                                 <Avatar name={u.name} src={u.avatarUrl} size={40} online={Boolean(u.online)} />
                                 <div className="min-w-0">
-                                  <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{u.name}</p>
+                                  <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                                    {displayName}
+                                    {rel && (
+                                      <span className="text-[11px] font-medium text-[var(--accent-green)]"> · {rel}</span>
+                                    )}
+                                  </p>
                                   <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
                                     {[entry.phone, entry.email].filter(Boolean).join(' · ')}
                                   </p>
                                 </div>
-                              </div>
+                              </button>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <button
                                   type="button"
@@ -733,11 +969,19 @@ export function ContactsSyncModal({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => onCallUser(u)}
-                                  aria-label={`Call ${u.name}`}
+                                  onClick={() => onCallUser(u, 'voice')}
+                                  aria-label={`Voice call ${u.name}`}
                                   className="w-9 h-9 rounded-xl bg-[var(--accent-green-soft)] text-[var(--accent-green)] flex items-center justify-center cursor-pointer"
                                 >
                                   <Phone className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onCallUser(u, 'video')}
+                                  aria-label={`Video call ${u.name}`}
+                                  className="w-9 h-9 rounded-xl bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] flex items-center justify-center cursor-pointer"
+                                >
+                                  <Video className="w-4 h-4" />
                                 </button>
                               </div>
                             </div>

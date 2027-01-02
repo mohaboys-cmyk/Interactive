@@ -42,6 +42,7 @@ interface StoredUser {
   avatarUrl: string;
   language: string;
   bio: string;
+  gender?: 'brother' | 'sister';
   publicKeyJwk?: Record<string, unknown>;
   lastSeen: number;
   isSeedContact?: boolean;
@@ -55,6 +56,7 @@ interface StoredUser {
     readReceipts: boolean;
     defaultDisappearing: DisappearingOption;
     compactMode: boolean;
+    glassMode?: boolean;
   };
   devices: Array<{
     id: string;
@@ -205,124 +207,8 @@ function verifyPassword(password: string, hash: string, salt: string): boolean {
 }
 
 function createInitialDb(): Database {
-  const now = Date.now();
-  const seedUsers: StoredUser[] = [
-    {
-      id: 'u_kenji',
-      name: 'Kenji Tanaka',
-      email: 'kenji@interactive.global',
-      phone: '+81 90 4821 3019',
-      countryCode: '+81',
-      ...(() => {
-        const p = hashPassword(crypto.randomBytes(24).toString('hex'));
-        return { passwordHash: p.hash, passwordSalt: p.salt };
-      })(),
-      avatarUrl: '/src/assets/images/avatar_kenji_1798797578742.jpg',
-      language: 'ja',
-      bio: 'Product Designer · Tokyo, JP',
-      lastSeen: now - 40_000,
-      isSeedContact: true,
-      preferences: {
-        darkMode: false,
-        theme: 'emerald-ocean',
-        language: 'ja',
-        autoTranslateIncoming: true,
-        autoTranscribeVoice: true,
-        notificationsEnabled: true,
-        readReceipts: true,
-        defaultDisappearing: 'off',
-        compactMode: false,
-      },
-      devices: [],
-    },
-    {
-      id: 'u_amara',
-      name: 'Amara Okafor',
-      email: 'amara@interactive.global',
-      phone: '+234 803 551 7742',
-      countryCode: '+234',
-      ...(() => {
-        const p = hashPassword(crypto.randomBytes(24).toString('hex'));
-        return { passwordHash: p.hash, passwordSalt: p.salt };
-      })(),
-      avatarUrl: '/src/assets/images/avatar_amara_1798797580499.jpg',
-      language: 'en',
-      bio: 'Systems Architect · Lagos, NG',
-      lastSeen: now - 120_000,
-      isSeedContact: true,
-      preferences: {
-        darkMode: true,
-        theme: 'lagoon',
-        language: 'en',
-        autoTranslateIncoming: true,
-        autoTranscribeVoice: true,
-        notificationsEnabled: true,
-        readReceipts: true,
-        defaultDisappearing: '24h',
-        compactMode: false,
-      },
-      devices: [],
-    },
-    {
-      id: 'u_sofia',
-      name: 'Sofia Mendes',
-      email: 'sofia@interactive.global',
-      phone: '+55 11 98234 1190',
-      countryCode: '+55',
-      ...(() => {
-        const p = hashPassword(crypto.randomBytes(24).toString('hex'));
-        return { passwordHash: p.hash, passwordSalt: p.salt };
-      })(),
-      avatarUrl: '/src/assets/images/avatar_sofia_1798797580817.jpg',
-      language: 'pt',
-      bio: 'Creative Director · São Paulo, BR',
-      lastSeen: now - 600_000,
-      isSeedContact: true,
-      preferences: {
-        darkMode: false,
-        theme: 'emerald-ocean',
-        language: 'pt',
-        autoTranslateIncoming: true,
-        autoTranscribeVoice: true,
-        notificationsEnabled: true,
-        readReceipts: true,
-        defaultDisappearing: 'off',
-        compactMode: false,
-      },
-      devices: [],
-    },
-    {
-      id: 'u_lukas',
-      name: 'Lukas Weber',
-      email: 'lukas@interactive.global',
-      phone: '+49 170 924 6103',
-      countryCode: '+49',
-      ...(() => {
-        const p = hashPassword(crypto.randomBytes(24).toString('hex'));
-        return { passwordHash: p.hash, passwordSalt: p.salt };
-      })(),
-      avatarUrl: '/src/assets/images/avatar_lukas_1798797580889.jpg',
-      language: 'de',
-      bio: 'Encryption Engineer · Berlin, DE',
-      lastSeen: now - 1_800_000,
-      isSeedContact: true,
-      preferences: {
-        darkMode: true,
-        theme: 'forest',
-        language: 'de',
-        autoTranslateIncoming: false,
-        autoTranscribeVoice: true,
-        notificationsEnabled: true,
-        readReceipts: true,
-        defaultDisappearing: '7d',
-        compactMode: false,
-      },
-      devices: [],
-    },
-  ];
-
   return {
-    users: seedUsers,
+    users: [],
     sessions: [],
     conversations: [],
     messages: [],
@@ -337,54 +223,24 @@ let db: Database;
 function ensureSeedStories(target: Database): void {
   if (!target.stories) target.stories = [];
   if (!target.syncedContacts) target.syncedContacts = {};
+  const removedUsers = (target.users || []).filter((u) => u.isSeedContact);
+  const seedIds = new Set(removedUsers.map((u) => u.id));
+  if (seedIds.size > 0) {
+    const seedEmails = new Set(removedUsers.map((u) => u.email.toLowerCase()).filter(Boolean));
+    const seedPhones = removedUsers.map((u) => u.phone).filter(Boolean);
+    target.users = target.users.filter((u) => !u.isSeedContact);
+    target.sessions = (target.sessions || []).filter((s) => !seedIds.has(s.userId));
+    target.stories = target.stories.filter((s) => !seedIds.has(s.userId));
+    for (const ownerId of Object.keys(target.syncedContacts)) {
+      target.syncedContacts[ownerId] = (target.syncedContacts[ownerId] || []).filter((entry) => {
+        if (entry.email && seedEmails.has(entry.email.toLowerCase())) return false;
+        if (entry.phone && seedPhones.some((p) => matchPhoneDigits(p, entry.phone))) return false;
+        return true;
+      });
+    }
+  }
   const now = Date.now();
-  const active = target.stories.filter((s) => s.expiresAt > now);
-  if (active.length > 0) return;
-
-  target.stories = [
-    {
-      id: 'st_seed_kenji',
-      userId: 'u_kenji',
-      userName: 'Kenji Tanaka',
-      userAvatar: '/src/assets/images/avatar_kenji_1798797578742.jpg',
-      type: 'text',
-      text: 'Morning sync from Tokyo ☕ Testing real-time encrypted interaction calls on interactive!',
-      bgGradient: 'linear-gradient(155deg, #047857 0%, #0d9488 48%, #0369a1 100%)',
-      fontStyle: 'display',
-      createdAt: now - 3_600_000 * 2,
-      expiresAt: now + 3_600_000 * 22,
-      viewedBy: [],
-      likes: ['u_amara'],
-    },
-    {
-      id: 'st_seed_sofia',
-      userId: 'u_sofia',
-      userName: 'Sofia Mendes',
-      userAvatar: '/src/assets/images/avatar_sofia_1798797580817.jpg',
-      type: 'image',
-      mediaUrl: '/src/assets/images/media_office_collab_1798797579682.jpg',
-      mimeType: 'image/jpeg',
-      text: 'Coastal studio session · Live screen sharing & 2 GB uploads flowing smoothly.',
-      createdAt: now - 3_600_000 * 4,
-      expiresAt: now + 3_600_000 * 20,
-      viewedBy: [],
-      likes: ['u_kenji', 'u_lukas'],
-    },
-    {
-      id: 'st_seed_amara',
-      userId: 'u_amara',
-      userName: 'Amara Okafor',
-      userAvatar: '/src/assets/images/avatar_amara_1798797580499.jpg',
-      type: 'text',
-      text: 'Shipping faster with end-to-end encrypted voice notes and live transcription 🌍',
-      bgGradient: 'linear-gradient(155deg, #f59e0b 0%, #ec4899 52%, #7c3aed 100%)',
-      fontStyle: 'sans',
-      createdAt: now - 3_600_000 * 6,
-      expiresAt: now + 3_600_000 * 18,
-      viewedBy: [],
-      likes: [],
-    },
-  ];
+  target.stories = target.stories.filter((s) => s.expiresAt > now);
 }
 
 function loadDb(): Database {
@@ -431,112 +287,9 @@ function saveDb(target: Database = db, immediate = false): void {
 
 db = loadDb();
 
-// Ensure new users get starter global conversations so they immediately see multilingual chat, media, live location & encryption in action
-function provisionStarterConversationsForUser(user: StoredUser): void {
-  const now = Date.now();
-  const hasAny = db.conversations.some((c) => c.memberIds.includes(user.id));
-  if (hasAny) return;
-
-  const dmKenjiId = `dm_${user.id}_kenji`;
-  const dmAmaraId = `dm_${user.id}_amara`;
-  const dmSofiaId = `dm_${user.id}_sofia`;
-
-  const starterConvs: StoredConversation[] = [
-    {
-      id: dmKenjiId,
-      type: 'direct',
-      title: 'Kenji Tanaka',
-      memberIds: [user.id, 'u_kenji'],
-      maxMembers: 2,
-      adminIds: [user.id, 'u_kenji'],
-      disappearing: '24h',
-      encrypted: true,
-      autoTranslate: true,
-      defaultTargetLang: user.language || 'en',
-      createdAt: now - 86_400_000 * 2,
-      updatedAt: now - 420_000,
-    },
-    {
-      id: dmAmaraId,
-      type: 'direct',
-      title: 'Amara Okafor',
-      memberIds: [user.id, 'u_amara'],
-      maxMembers: 2,
-      adminIds: [user.id, 'u_amara'],
-      disappearing: 'off',
-      encrypted: true,
-      autoTranslate: false,
-      defaultTargetLang: user.language || 'en',
-      createdAt: now - 86_400_000,
-      updatedAt: now - 1_500_000,
-    },
-    {
-      id: dmSofiaId,
-      type: 'direct',
-      title: 'Sofia Mendes',
-      memberIds: [user.id, 'u_sofia'],
-      maxMembers: 2,
-      adminIds: [user.id, 'u_sofia'],
-      disappearing: '7d',
-      encrypted: true,
-      autoTranslate: true,
-      defaultTargetLang: user.language || 'en',
-      createdAt: now - 86_400_000 * 2,
-      updatedAt: now - 3_600_000,
-    },
-  ];
-
-  const starterMessages: StoredMessage[] = [
-    {
-      id: `m_${user.id}_k1`,
-      conversationId: dmKenjiId,
-      senderId: 'u_kenji',
-      senderName: 'Kenji Tanaka',
-      senderAvatar: '/src/assets/images/avatar_kenji_1798797578742.jpg',
-      type: 'text',
-      text: 'こんにちは！モバイルとデスクトップ間の自動同期がとても快適です。2GBまでのファイル転送も問題なく動いていますか？',
-      originalLang: 'ja',
-      encrypted: true,
-      createdAt: now - 420_000,
-      expiresAt: now + 86_400_000,
-      readBy: ['u_kenji'],
-    },
-    {
-      id: `m_${user.id}_a1`,
-      conversationId: dmAmaraId,
-      senderId: 'u_amara',
-      senderName: 'Amara Okafor',
-      senderAvatar: '/src/assets/images/avatar_amara_1798797580499.jpg',
-      type: 'call',
-      text: 'Encrypted video call · 18m 42s',
-      encrypted: true,
-      callLog: {
-        callType: 'video',
-        status: 'completed',
-        durationSec: 1122,
-      },
-      createdAt: now - 1_500_000,
-      readBy: [user.id, 'u_amara'],
-    },
-    {
-      id: `m_${user.id}_s1`,
-      conversationId: dmSofiaId,
-      senderId: 'u_sofia',
-      senderName: 'Sofia Mendes',
-      senderAvatar: '/src/assets/images/avatar_sofia_1798797580817.jpg',
-      type: 'text',
-      text: 'Oi! Adorei o novo tema verde e azul no modo escuro. Me avisa quando estiver livre para revisar os protótipos!',
-      originalLang: 'pt',
-      encrypted: true,
-      createdAt: now - 3_600_000,
-      expiresAt: now + 604_800_000,
-      readBy: ['u_sofia'],
-    },
-  ];
-
-  db.conversations.push(...starterConvs);
-  db.messages.push(...starterMessages);
-  saveDb(db, true);
+// Keep new accounts clean without auto-added starter contacts or conversations
+function provisionStarterConversationsForUser(_user: StoredUser): void {
+  // Intentionally left empty so Interact, Updates, and Calls only show people the user adds.
 }
 
 // Helpers to sanitize user objects before sending to client
@@ -550,9 +303,10 @@ function toPublicUser(u: StoredUser, onlineSet: Set<string>) {
     avatarUrl: u.avatarUrl,
     language: u.language,
     bio: u.bio,
+    gender: u.gender,
     publicKeyJwk: u.publicKeyJwk,
     lastSeen: u.lastSeen,
-    online: onlineSet.has(u.id) || Boolean(u.isSeedContact && (u.id === 'u_kenji' || u.id === 'u_amara')),
+    online: onlineSet.has(u.id),
     isSeedContact: u.isSeedContact,
   };
 }
@@ -870,35 +624,50 @@ wss.on('connection', (ws, req) => {
   });
 });
 
-// Periodically expire disappearing messages across all synced clients
+// Periodically expire disappearing messages and 24-hour status stories across all synced clients
 setInterval(() => {
   const now = Date.now();
+  let dirty = false;
+
   const expired = db.messages.filter((m) => m.expiresAt && m.expiresAt <= now);
-  if (expired.length === 0) return;
-  const expiredIds = new Set(expired.map((m) => m.id));
-  db.messages = db.messages.filter((m) => !expiredIds.has(m.id));
-  saveDb();
-  for (const m of expired) {
-    sendToConversation(m.conversationId, 'message:expired', {
-      messageId: m.id,
-      conversationId: m.conversationId,
-    });
+  if (expired.length > 0) {
+    const expiredIds = new Set(expired.map((m) => m.id));
+    db.messages = db.messages.filter((m) => !expiredIds.has(m.id));
+    dirty = true;
+    for (const m of expired) {
+      sendToConversation(m.conversationId, 'message:expired', {
+        messageId: m.id,
+        conversationId: m.conversationId,
+      });
+    }
   }
-  if (db.stories) {
+
+  if (db.stories && db.stories.length > 0) {
     const expiredStories = db.stories.filter((s) => s.expiresAt <= now);
     if (expiredStories.length > 0) {
       const expSet = new Set(expiredStories.map((s) => s.id));
       db.stories = db.stories.filter((s) => !expSet.has(s.id));
-      saveDb();
+      dirty = true;
+      const payload = JSON.stringify({
+        event: 'story:expired',
+        payload: { storyIds: Array.from(expSet) },
+      });
+      for (const c of clients) {
+        if (c.ws.readyState === WebSocket.OPEN) c.ws.send(payload);
+      }
     }
   }
+
+  if (dirty) saveDb(db, true);
 }, 5000);
 
 // ========================
 // AUTH ROUTES
 // ========================
 app.post('/api/auth/register', (req: Request, res: Response) => {
-  const { name, email, phone, countryCode, password, language, publicKeyJwk, registerMethod, staySignedIn } = req.body ?? {};
+  const { name, email, phone, countryCode, password, language, gender, publicKeyJwk, registerMethod, staySignedIn } = req.body ?? {};
+  const cleanGender: 'brother' | 'sister' | undefined =
+    gender === 'brother' || gender === 'sister' ? gender : undefined;
   const keepSignedIn = staySignedIn !== false;
   const cleanName = String(name || '').trim();
   const cleanEmail = String(email || '').trim().toLowerCase();
@@ -936,8 +705,8 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   const fullPhoneDigits = fullPhone.replace(/[^\d]/g, '');
   const existing = db.users.find(
     (u) =>
-      (finalEmail && u.email && u.email === finalEmail) ||
-      (fullPhoneDigits.length >= 6 && u.phone && u.phone.replace(/[^\d]/g, '') === fullPhoneDigits)
+      (finalEmail && u.email && u.email.toLowerCase() === finalEmail) ||
+      (fullPhoneDigits.length >= 6 && u.phone && matchPhoneDigits(u.phone, fullPhone))
   );
   if (existing) {
     res.status(409).json({
@@ -964,6 +733,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     avatarUrl: '',
     language: cleanLang,
     bio: `Available on interactive`,
+    gender: cleanGender,
     publicKeyJwk: publicKeyJwk && typeof publicKeyJwk === 'object' ? publicKeyJwk : undefined,
     lastSeen: now,
     preferences: {
@@ -976,6 +746,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
       readReceipts: true,
       defaultDisappearing: 'off',
       compactMode: false,
+      glassMode: true,
     },
     devices: [
       {
@@ -1027,8 +798,8 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   const user = db.users.find(
     (u) =>
       !u.isSeedContact &&
-      ((u.email && u.email === cleanId) ||
-        (cleanDigits.length >= 6 && u.phone && u.phone.replace(/[^\d]/g, '') === cleanDigits))
+      ((u.email && u.email.toLowerCase() === cleanId) ||
+        (cleanDigits.length >= 6 && u.phone && matchPhoneDigits(u.phone, cleanId)))
   );
 
   if (!user || !verifyPassword(cleanPassword, user.passwordHash, user.passwordSalt)) {
@@ -1071,7 +842,9 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/google', (req: Request, res: Response) => {
-  const { uid, name, email, phone, countryCode, avatarUrl, language, publicKeyJwk, staySignedIn } = req.body ?? {};
+  const { uid, name, email, phone, countryCode, avatarUrl, language, gender, publicKeyJwk, staySignedIn } = req.body ?? {};
+  const cleanGender: 'brother' | 'sister' | undefined =
+    gender === 'brother' || gender === 'sister' ? gender : undefined;
   const keepSignedIn = staySignedIn !== false;
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanName = String(name || 'Google User').trim().slice(0, 64);
@@ -1093,13 +866,14 @@ app.post('/api/auth/google', (req: Request, res: Response) => {
       id: `fb_${cleanUid}`,
       name: cleanName,
       email: cleanEmail,
-      phone: String(phone || '+1 000 000 0000').trim(),
-      countryCode: String(countryCode || '+1').trim(),
+      phone: String(phone || '').trim(),
+      countryCode: phone ? String(countryCode || '+1').trim() : '',
       passwordHash: hash,
       passwordSalt: salt,
       avatarUrl: String(avatarUrl || '').slice(0, 512),
       language: String(language || 'en').slice(0, 10),
       bio: 'Available on interactive',
+      gender: cleanGender,
       publicKeyJwk: publicKeyJwk && typeof publicKeyJwk === 'object' ? publicKeyJwk : undefined,
       lastSeen: now,
       preferences: {
@@ -1112,6 +886,7 @@ app.post('/api/auth/google', (req: Request, res: Response) => {
         readReceipts: true,
         defaultDisappearing: 'off',
         compactMode: false,
+        glassMode: true,
       },
       devices: [],
     };
@@ -1120,6 +895,7 @@ app.post('/api/auth/google', (req: Request, res: Response) => {
   } else {
     if (avatarUrl && !user.avatarUrl) user.avatarUrl = String(avatarUrl).slice(0, 512);
     if (phone && String(phone).trim()) user.phone = String(phone).trim();
+    if (cleanGender && !user.gender) user.gender = cleanGender;
     user.lastSeen = now;
   }
 
@@ -1185,23 +961,46 @@ app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
 
 app.patch('/api/profile', requireAuth, (req: AuthedRequest, res: Response) => {
   const user = req.authUser!;
-  const { name, bio, language, avatarUrl, phone, countryCode, email, preferences } = req.body ?? {};
+  const { name, bio, language, avatarUrl, phone, countryCode, email, gender, preferences } = req.body ?? {};
   if (typeof name === 'string' && name.trim().length >= 2) user.name = name.trim().slice(0, 64);
   if (typeof bio === 'string') user.bio = bio.trim().slice(0, 140);
   if (typeof language === 'string' && language.trim()) user.language = language.trim().slice(0, 10);
+  if (gender === 'brother' || gender === 'sister') user.gender = gender;
   if (typeof avatarUrl === 'string' && avatarUrl.length <= 512) user.avatarUrl = avatarUrl.trim();
   if (typeof phone === 'string') {
     const cleanPhone = phone.trim().slice(0, 32);
-    if (cleanPhone.length === 0 || cleanPhone.replace(/[^\d]/g, '').length >= 6) {
-      user.phone = cleanPhone;
+    if (cleanPhone.length > 0 && cleanPhone.replace(/[^\d]/g, '').length < 6) {
+      res.status(400).json({ error: 'Please enter a valid phone number.' });
+      return;
     }
+    if (cleanPhone.length > 0) {
+      const taken = db.users.find(
+        (u) => u.id !== user.id && u.phone && matchPhoneDigits(u.phone, cleanPhone)
+      );
+      if (taken) {
+        res.status(409).json({ error: 'That phone number is already linked to another account.' });
+        return;
+      }
+    }
+    user.phone = cleanPhone;
   }
   if (typeof countryCode === 'string') user.countryCode = countryCode.trim().slice(0, 8);
   if (typeof email === 'string') {
     const cleanEmail = email.trim().toLowerCase().slice(0, 120);
-    if (cleanEmail.length === 0 || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      user.email = cleanEmail;
+    if (cleanEmail.length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
     }
+    if (cleanEmail.length > 0) {
+      const taken = db.users.find(
+        (u) => u.id !== user.id && u.email && u.email.toLowerCase() === cleanEmail
+      );
+      if (taken) {
+        res.status(409).json({ error: 'That email address is already linked to another account.' });
+        return;
+      }
+    }
+    user.email = cleanEmail;
   }
   if (preferences && typeof preferences === 'object') {
     user.preferences = { ...user.preferences, ...preferences };
@@ -1228,11 +1027,29 @@ app.delete('/api/devices/:deviceId', requireAuth, (req: AuthedRequest, res: Resp
 // ========================
 // CONTACTS & CONVERSATIONS
 // ========================
+function getAddedFriendIdsForUser(userId: string): Set<string> {
+  const entries = db.syncedContacts?.[userId] || [];
+  const otherUsers = db.users.filter((u) => u.id !== userId);
+  const friendIds = new Set<string>();
+  for (const entry of entries) {
+    const matchedByPhone = entry.phone
+      ? otherUsers.find((u) => u.phone && matchPhoneDigits(u.phone, entry.phone))
+      : undefined;
+    const matchedByEmail = entry.email
+      ? otherUsers.find((u) => u.email && u.email.toLowerCase() === entry.email!.toLowerCase())
+      : undefined;
+    const matched = matchedByPhone || matchedByEmail;
+    if (matched) friendIds.add(matched.id);
+  }
+  return friendIds;
+}
+
 app.get('/api/contacts', requireAuth, (req: AuthedRequest, res: Response) => {
   const onlineSet = getOnlineUserIds();
   const q = String(req.query.q || '').trim().toLowerCase();
+  const friendIds = getAddedFriendIdsForUser(req.authUser!.id);
   const list = db.users
-    .filter((u) => u.id !== req.authUser!.id)
+    .filter((u) => u.id !== req.authUser!.id && friendIds.has(u.id))
     .filter(
       (u) =>
         !q ||
@@ -1266,10 +1083,15 @@ function hydrateSyncedContacts(userId: string, baseOrigin: string) {
       ? otherUsers.find((u) => u.email && u.email.toLowerCase() === entry.email!.toLowerCase())
       : undefined;
     const matched = matchedByPhone || matchedByEmail;
+    const effectiveRel: 'brother' | 'sister' | 'contact' =
+      matched?.gender === 'brother' || matched?.gender === 'sister'
+        ? matched.gender
+        : entry.relationship || 'contact';
     const phoneParam = entry.phone ? `&phone=${encodeURIComponent(entry.phone)}` : '';
     const emailParam = entry.email ? `&email=${encodeURIComponent(entry.email)}` : '';
     return {
       ...entry,
+      relationship: effectiveRel,
       matchedUser: matched ? toPublicUser(matched, onlineSet) : undefined,
       inviteUrl: matched
         ? undefined
@@ -1285,6 +1107,75 @@ app.get('/api/contacts/synced', requireAuth, (req: AuthedRequest, res: Response)
     synced: list,
     matched: list.filter((x) => Boolean(x.matchedUser)),
     unregistered: list.filter((x) => !x.matchedUser),
+  });
+});
+
+app.get('/api/contacts/lookup', requireAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.authUser!.id;
+  const rawQuery = String(req.query.q || '').trim();
+  const countryCode = String(req.query.countryCode || '').trim();
+  if (!rawQuery) {
+    res.status(400).json({ error: 'Enter a phone number or email address to look up.' });
+    return;
+  }
+
+  const isEmail = rawQuery.includes('@');
+  const cleanEmail = rawQuery.toLowerCase();
+  const fullPhone =
+    !isEmail && countryCode && !rawQuery.startsWith('+') ? `${countryCode} ${rawQuery}` : rawQuery;
+  const digits = fullPhone.replace(/[^\d]/g, '');
+
+  if (isEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    res.status(400).json({ error: 'Enter a valid email address.' });
+    return;
+  }
+  if (!isEmail && digits.length < 6) {
+    res.status(400).json({ error: 'Enter at least 6 digits of a phone number.' });
+    return;
+  }
+
+  const self = req.authUser!;
+  const isSelf = isEmail
+    ? self.email && self.email.toLowerCase() === cleanEmail
+    : self.phone && matchPhoneDigits(self.phone, fullPhone);
+  if (isSelf) {
+    res.json({ found: false, isSelf: true, query: isEmail ? cleanEmail : fullPhone });
+    return;
+  }
+
+  const matched = db.users.find((u) => {
+    if (u.id === uid) return false;
+    if (isEmail) return Boolean(u.email && u.email.toLowerCase() === cleanEmail);
+    return Boolean(u.phone && matchPhoneDigits(u.phone, fullPhone));
+  });
+
+  const baseOrigin = getRequestOrigin(req);
+  const hydrated = hydrateSyncedContacts(uid, baseOrigin);
+  const existingEntry = hydrated.find((e) => {
+    if (matched && e.matchedUser?.id === matched.id) return true;
+    if (isEmail && e.email?.toLowerCase() === cleanEmail) return true;
+    if (!isEmail && e.phone && matchPhoneDigits(e.phone, fullPhone)) return true;
+    return false;
+  });
+
+  if (!matched) {
+    res.json({
+      found: false,
+      isSelf: false,
+      alreadyContact: Boolean(existingEntry),
+      entry: existingEntry,
+      query: isEmail ? cleanEmail : fullPhone,
+    });
+    return;
+  }
+
+  res.json({
+    found: true,
+    isSelf: false,
+    user: toPublicUser(matched, getOnlineUserIds()),
+    alreadyContact: Boolean(existingEntry),
+    entry: existingEntry,
+    query: isEmail ? cleanEmail : fullPhone,
   });
 });
 
@@ -1334,22 +1225,23 @@ app.post('/api/contacts/sync', requireAuth, (req: AuthedRequest, res: Response) 
 app.post('/api/contacts/add', requireAuth, (req: AuthedRequest, res: Response) => {
   const uid = req.authUser!.id;
   const { name, phone, countryCode, email, relationship, userId } = req.body ?? {};
-  const rel: 'brother' | 'sister' | 'contact' =
+  let rel: 'brother' | 'sister' | 'contact' =
     relationship === 'brother' || relationship === 'sister' ? relationship : 'contact';
 
   let cleanPhone = String(phone || '').trim().slice(0, 32);
   let cleanEmail = String(email || '').trim().toLowerCase().slice(0, 120);
   let cleanName = String(name || '').trim().slice(0, 64);
+  let targetUser: StoredUser | undefined;
 
   if (userId) {
-    const target = db.users.find((u) => u.id === String(userId) && u.id !== uid);
-    if (!target) {
+    targetUser = db.users.find((u) => u.id === String(userId) && u.id !== uid);
+    if (!targetUser) {
       res.status(404).json({ error: 'User not found.' });
       return;
     }
-    cleanName = cleanName || target.name;
-    cleanPhone = cleanPhone || target.phone;
-    cleanEmail = cleanEmail || target.email;
+    cleanName = cleanName || targetUser.name;
+    cleanPhone = cleanPhone || targetUser.phone;
+    cleanEmail = cleanEmail || targetUser.email;
   }
 
   const digits = cleanPhone.replace(/[^\d]/g, '');
@@ -1363,7 +1255,20 @@ app.post('/api/contacts/add', requireAuth, (req: AuthedRequest, res: Response) =
     res.status(400).json({ error: 'Enter a valid phone number or email address.' });
     return;
   }
-  if (!cleanName) cleanName = hasValidPhone ? cleanPhone : cleanEmail.split('@')[0];
+
+  if (!targetUser) {
+    targetUser = db.users.find(
+      (u) =>
+        u.id !== uid &&
+        ((hasValidPhone && u.phone && matchPhoneDigits(u.phone, cleanPhone)) ||
+          (hasValidEmail && u.email && u.email.toLowerCase() === cleanEmail))
+    );
+  }
+  if (targetUser && (targetUser.gender === 'brother' || targetUser.gender === 'sister')) {
+    rel = targetUser.gender;
+  }
+
+  if (!cleanName) cleanName = targetUser?.name || (hasValidPhone ? cleanPhone : cleanEmail.split('@')[0]);
 
   if (!db.syncedContacts) db.syncedContacts = {};
   const existing = db.syncedContacts[uid] || [];
@@ -1491,7 +1396,9 @@ app.post('/api/contacts/invite', requireAuth, (req: AuthedRequest, res: Response
 // ========================
 function buildStoryGroups(currentUserId: string) {
   const now = Date.now();
-  const active = (db.stories || []).filter((s) => s.expiresAt > now);
+  const allowedUserIds = getAddedFriendIdsForUser(currentUserId);
+  allowedUserIds.add(currentUserId);
+  const active = (db.stories || []).filter((s) => s.expiresAt > now && allowedUserIds.has(s.userId));
   const grouped = new Map<string, StoredStory[]>();
   for (const s of active) {
     const arr = grouped.get(s.userId) || [];
@@ -1568,7 +1475,8 @@ app.post('/api/stories', requireAuth, (req: AuthedRequest, res: Response) => {
 
 app.post('/api/stories/:id/view', requireAuth, (req: AuthedRequest, res: Response) => {
   const uid = req.authUser!.id;
-  const story = (db.stories || []).find((s) => s.id === req.params.id);
+  const now = Date.now();
+  const story = (db.stories || []).find((s) => s.id === req.params.id && s.expiresAt > now);
   if (story && !story.viewedBy.includes(uid)) {
     story.viewedBy.push(uid);
     saveDb();
@@ -1578,9 +1486,10 @@ app.post('/api/stories/:id/view', requireAuth, (req: AuthedRequest, res: Respons
 
 app.post('/api/stories/:id/like', requireAuth, (req: AuthedRequest, res: Response) => {
   const uid = req.authUser!.id;
-  const story = (db.stories || []).find((s) => s.id === req.params.id);
+  const now = Date.now();
+  const story = (db.stories || []).find((s) => s.id === req.params.id && s.expiresAt > now);
   if (!story) {
-    res.status(404).json({ error: 'Story not found' });
+    res.status(404).json({ error: 'Story expired or not found' });
     return;
   }
   if (story.likes.includes(uid)) story.likes = story.likes.filter((x) => x !== uid);
@@ -1779,6 +1688,22 @@ app.get('/api/conversations/:id/messages', requireAuth, (req: AuthedRequest, res
   res.json({ messages });
 });
 
+app.delete('/api/conversations/:id/messages', requireAuth, (req: AuthedRequest, res: Response) => {
+  const uid = req.authUser!.id;
+  const conv = db.conversations.find((c) => c.id === req.params.id && c.memberIds.includes(uid));
+  if (!conv) {
+    res.status(404).json({ error: 'Conversation not found' });
+    return;
+  }
+  const before = db.messages.length;
+  db.messages = db.messages.filter((m) => m.conversationId !== conv.id);
+  const removed = before - db.messages.length;
+  conv.updatedAt = Date.now();
+  saveDb(db, true);
+  sendToConversation(conv.id, 'conversation:cleared', { conversationId: conv.id });
+  res.json({ ok: true, removed });
+});
+
 app.post('/api/conversations/:id/messages', requireAuth, (req: AuthedRequest, res: Response) => {
   const user = req.authUser!;
   const conv = db.conversations.find((c) => c.id === req.params.id && c.memberIds.includes(user.id));
@@ -1917,10 +1842,12 @@ app.post('/api/upload', requireAuth, upload.single('file'), (req: AuthedRequest,
     }
   }
   const id = `att_${crypto.randomBytes(6).toString('hex')}`;
+  const declaredMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim() : '';
+  const effectiveMime = (file.mimetype && file.mimetype !== 'application/octet-stream' ? file.mimetype : declaredMime) || 'application/octet-stream';
   const stored: StoredAttachment = {
     id,
     name: file.originalname,
-    mimeType: file.mimetype || 'application/octet-stream',
+    mimeType: effectiveMime,
     size: file.size,
     storedFile: file.filename,
     url: `/api/files/${id}`,
@@ -2019,8 +1946,37 @@ app.get('/api/files/:id', (req: Request, res: Response) => {
     res.status(404).json({ error: 'File missing on disk' });
     return;
   }
-  res.setHeader('Content-Type', att.mimeType);
-  res.setHeader('Content-Disposition', `inline; filename="${att.name.replace(/"/g, '')}"`);
+  const stat = fs.statSync(fullPath);
+  const totalSize = stat.size;
+  const contentType = (att.mimeType || 'application/octet-stream').split(';')[0].trim();
+  const safeName = att.name.replace(/["\r\n]/g, '');
+
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  const range = req.headers.range;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match) {
+      res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+      return;
+    }
+    const start = match[1] ? Number(match[1]) : 0;
+    const end = match[2] ? Math.min(Number(match[2]), totalSize - 1) : totalSize - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= totalSize) {
+      res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+    res.setHeader('Content-Length', String(end - start + 1));
+    fs.createReadStream(fullPath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader('Content-Length', String(totalSize));
   fs.createReadStream(fullPath).pipe(res);
 });
 

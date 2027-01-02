@@ -135,34 +135,51 @@ export function CameraModal({
     const stream = streamRef.current;
     if (!stream) return;
     try {
-      const mr = new MediaRecorder(stream);
+      const candidates = [
+        'video/mp4',
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+      ];
+      const supportedMime =
+        typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function'
+          ? candidates.find((m) => MediaRecorder.isTypeSupported(m))
+          : undefined;
+      const mr = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
       chunksRef.current = [];
       const started = Date.now();
       mr.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       mr.onstop = () => {
-        const mime = mr.mimeType || 'video/webm';
+        const mime = (mr.mimeType || supportedMime || 'video/webm').split(';')[0];
         const blob = new Blob(chunksRef.current, { type: mime });
+        if (blob.size === 0) {
+          setCameraError('Recorded video was empty. Please try again.');
+          return;
+        }
         const url = URL.createObjectURL(blob);
         const dur = Math.max(1, Math.round((Date.now() - started) / 1000));
+        const ext = mime.includes('mp4') ? 'mp4' : 'webm';
         setRecordSec(0);
         setPreview({
           url,
           blob,
           kind: 'video',
           mimeType: mime,
-          name: `video-${Date.now()}.${mime.includes('mp4') ? 'mp4' : 'webm'}`,
+          name: `video-${Date.now()}.${ext}`,
           durationSec: dur,
         });
       };
       mediaRecorderRef.current = mr;
-      mr.start();
+      mr.start(250);
       setRecording(true);
       setRecordSec(0);
       timerRef.current = window.setInterval(() => setRecordSec((s) => s + 1), 1000);
     } catch {
-      setCameraError('Video recording is not supported in this browser.');
+      setCameraError('Video recording is not supported in this browser. Use Upload below to send a video.');
     }
   };
 
