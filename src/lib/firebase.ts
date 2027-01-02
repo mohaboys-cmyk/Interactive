@@ -1,10 +1,15 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { browserLocalPersistence, getAuth, GoogleAuthProvider, setPersistence } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  setPersistence,
+} from 'firebase/auth';
 import {
   doc,
   type Firestore,
   getDoc,
-  getDocFromServer,
   getFirestore,
   initializeFirestore,
   serverTimestamp,
@@ -12,7 +17,7 @@ import {
   updateDoc,
   writeBatch,
   deleteDoc,
-} from 'firebase/firestore';
+} from 'firebase/firestore/lite';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
   AttachmentMeta,
@@ -26,20 +31,13 @@ import type {
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 function createFirestoreInstance(): Firestore {
-  if (typeof window === 'undefined') {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
   try {
-    // Force HTTP long-polling so WebChannel streaming resets in iframes,
-    // mobile WebViews, or strict proxies do not drop Firestore into offline mode.
+    // Use Firestore Lite (stateless HTTPS REST) because live messaging runs over Express /ws.
+    // This eliminates persistent WebChannel Listen/channel drops and offline-mode errors
+    // in mobile networks, iframes, and strict proxies while keeping all security rules enforced.
     return initializeFirestore(
       app,
-      {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: {
-          timeoutSeconds: 20,
-        },
-      },
+      { ignoreUndefinedProperties: true },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -113,33 +111,47 @@ function isOfflineOrUnavailableError(error: unknown): boolean {
   return code === 'unavailable' || msg.includes('the client is offline');
 }
 
+function canReachFirestore(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine;
+}
+
+let connectionCheckStarted = false;
+
 export async function testConnection(): Promise<void> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (!canReachFirestore() || !auth.currentUser) {
     return;
   }
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    // Firestore Lite has no local cache, so getDoc always queries the Cloud Firestore server over REST.
+    await getDoc(doc(db, 'test', 'connection'));
   } catch (error) {
     if (!isOfflineOrUnavailableError(error)) {
       // Errors like permission-denied prove Cloud Firestore is reachable.
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (!canReachFirestore() || !auth.currentUser) {
       return;
     }
     try {
-      await getDocFromServer(doc(db, 'test', 'connection'));
+      await getDoc(doc(db, 'test', 'connection'));
     } catch (retryError) {
       if (isOfflineOrUnavailableError(retryError)) {
-        console.warn('Cloud Firestore is temporarily unreachable; retrying in background.');
+        console.warn('Cloud Firestore is temporarily unreachable; operating with backend sync until connection resumes.');
       }
     }
   }
 }
 
 if (typeof window !== 'undefined') {
-  void testConnection();
+  onAuthStateChanged(auth, (fbUser) => {
+    if (fbUser && !connectionCheckStarted) {
+      connectionCheckStarted = true;
+      window.setTimeout(() => {
+        void testConnection();
+      }, 400);
+    }
+  });
 }
 
 // Sanitize strings strictly against firebase-blueprint.json bounds
@@ -202,7 +214,7 @@ export async function syncUserProfileToFirestore(
 
 export async function syncPreferencesToFirestore(preferences: UserPreferences): Promise<void> {
   const fbUser = auth.currentUser;
-  if (!fbUser || !fbUser.emailVerified) return;
+  if (!fbUser || !fbUser.emailVerified || !canReachFirestore()) return;
   const uid = safeId(fbUser.uid);
   const path = `users/${uid}/private/info`;
   try {
@@ -211,6 +223,7 @@ export async function syncPreferencesToFirestore(preferences: UserPreferences): 
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isOfflineOrUnavailableError(error)) return;
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

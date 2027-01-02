@@ -1190,7 +1190,7 @@ app.post('/api/contacts/sync', requireAuth, (req: AuthedRequest, res: Response) 
     byKey.set(key, e);
   }
 
-  for (const c of rawContacts.slice(0, 500)) {
+  for (const c of rawContacts.slice(0, 2000)) {
     const phone = String(c?.phone || '').trim().slice(0, 32);
     const digits = phone.replace(/[^\d]/g, '');
     const email = String(c?.email || '').trim().toLowerCase().slice(0, 120);

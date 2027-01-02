@@ -253,14 +253,24 @@ export function ContactsView({
                 </p>
               </div>
               {matched.length === 0 && (
-                <button
-                  type="button"
-                  onClick={() => onOpenModal('add')}
-                  className="h-9 px-4 rounded-xl accent-gradient-bg text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Find &amp; Add Friends</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenModal('sync')}
+                    className="h-9 px-4 rounded-xl accent-gradient-bg text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Sync iPhone Contacts</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenModal('add')}
+                    className="h-9 px-4 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-strong)]"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Find &amp; Add Friends</span>
+                  </button>
+                </div>
               )}
             </div>
           ) : (
@@ -283,9 +293,11 @@ export function ContactsView({
                           {displayName}
                         </p>
                         <p className="text-[12px] text-[var(--text-muted)] truncate mt-0.5">
+                          <span className="font-semibold text-[var(--accent-green)]">Registered in interactive</span>
                           {[roleLabel, u.phone || entry.phone, u.email || entry.email]
                             .filter(Boolean)
-                            .join(' · ') || u.bio || (u.online ? 'Online' : 'Offline')}
+                            .map((item) => ` · ${item}`)
+                            .join('')}
                         </p>
                       </div>
                     </button>
@@ -336,11 +348,11 @@ export function ContactsView({
           )}
         </section>
 
-        {/* Pending Invites (unregistered contacts) */}
+        {/* Unregistered synced contacts */}
         {filteredInvites.length > 0 && (
           <section className="space-y-2.5">
             <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-              Pending Invites ({filteredInvites.length})
+              Not registered in interactive ({filteredInvites.length})
             </h2>
             <div className="rounded-2xl surface-card divide-y divide-[var(--border-hairline)] overflow-hidden">
               {filteredInvites.map((entry) => (
@@ -351,9 +363,14 @@ export function ContactsView({
                       <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
                         {formatFriendDisplayName(entry.name, entry.relationship)}
                       </p>
-                      <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-                        {[entry.phone, entry.email].filter(Boolean).join(' · ')}
-                        {entry.inviteSentAt ? ' · Invited' : ' · Not joined yet'}
+                      <p className="text-[11px] truncate mt-0.5">
+                        <span className="font-medium text-[var(--text-secondary)]">Not registered in interactive</span>
+                        {(entry.phone || entry.email) && (
+                          <span className="font-mono text-[var(--text-muted)]"> · {[entry.phone, entry.email].filter(Boolean).join(' · ')}</span>
+                        )}
+                        {entry.inviteSentAt && (
+                          <span className="text-[var(--accent-blue)]"> · Invited</span>
+                        )}
                       </p>
                     </div>
                   </div>

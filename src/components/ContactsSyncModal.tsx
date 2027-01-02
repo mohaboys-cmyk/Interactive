@@ -18,6 +18,9 @@ import {
   Search,
   Video,
   CheckCircle2,
+  ClipboardPaste,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { apiFetch } from '../lib/api';
@@ -54,32 +57,193 @@ interface LookupResponse {
 
 type ContactPickerNavigator = Navigator & {
   contacts?: {
-    select: (props: string[], options?: { multiple?: boolean }) => Promise<Array<{ name?: string[]; tel?: string[] }>>;
+    select: (
+      props: string[],
+      options?: { multiple?: boolean }
+    ) => Promise<Array<{ name?: string[]; tel?: string[]; email?: string[] }>>;
   };
 };
 
-function parseVCard(text: string): Array<{ name: string; phone: string; email?: string }> {
-  const results: Array<{ name: string; phone: string; email?: string }> = [];
-  const cards = text.split(/BEGIN:VCARD/i).slice(1);
-  for (const card of cards) {
-    const fnMatch = card.match(/^FN[^:]*:(.+)$/im);
-    const name = fnMatch ? fnMatch[1].trim() : '';
-    const emailMatch = card.match(/^EMAIL[^:]*:(.+)$/im);
-    const email = emailMatch ? emailMatch[1].trim() : undefined;
-    const telMatches = card.matchAll(/^TEL[^:]*:(.+)$/gim);
-    let addedPhone = false;
-    for (const m of telMatches) {
-      const phone = m[1].trim();
-      if (phone.replace(/[^\d]/g, '').length >= 6) {
-        results.push({ name: name || phone, phone, email });
-        addedPhone = true;
-      }
-    }
-    if (!addedPhone && email) {
-      results.push({ name: name || email.split('@')[0], phone: '', email });
+interface ParsedContactRow {
+  name: string;
+  phone: string;
+  email?: string;
+}
+
+function decodeQuotedPrintable(input: string): string {
+  const bytes: number[] = [];
+  const clean = input.replace(/=\r?\n/g, '');
+  for (let i = 0; i < clean.length; i++) {
+    if (clean[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(clean.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(clean.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      bytes.push(clean.charCodeAt(i));
     }
   }
+  try {
+    return new TextDecoder('utf-8').decode(new Uint8Array(bytes));
+  } catch {
+    return clean;
+  }
+}
+
+function parseVCard(rawText: string): ParsedContactRow[] {
+  const results: ParsedContactRow[] = [];
+  const seen = new Set<string>();
+  // Unfold RFC 2425 / 6350 folded lines commonly emitted by iPhone & iCloud exports
+  const unfolded = rawText.replace(/\r\n/g, '\n').replace(/\n[ \t]+/g, '');
+  const cards = unfolded.split(/BEGIN:VCARD/i).slice(1);
+
+  for (const card of cards) {
+    const lines = card.split('\n');
+    let fn = '';
+    let nFallback = '';
+    let orgFallback = '';
+    const phones: string[] = [];
+    const emails: string[] = [];
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || /^END:VCARD$/i.test(line)) continue;
+      const colonIdx = line.indexOf(':');
+      if (colonIdx === -1) continue;
+
+      const left = line.slice(0, colonIdx);
+      let value = line.slice(colonIdx + 1).trim();
+      if (!value) continue;
+
+      if (/QUOTED-PRINTABLE/i.test(left)) {
+        value = decodeQuotedPrintable(value).trim();
+      }
+      // Strip Apple iOS group prefix like "item1.TEL;type=CELL" -> "TEL"
+      const propName = left.split(';')[0].replace(/^[^.]+\./, '').toUpperCase();
+
+      if (propName === 'FN') {
+        fn = value.replace(/\\,/g, ',').replace(/\\;/g, ';').trim();
+      } else if (propName === 'N' && !nFallback) {
+        const parts = value.split(';').map((p) => p.trim()).filter(Boolean);
+        // vCard N format: Family;Given;Additional;Prefix;Suffix
+        const formatted = [parts[1], parts[0]].filter(Boolean).join(' ').trim();
+        if (formatted) nFallback = formatted;
+      } else if (propName === 'ORG' && !orgFallback) {
+        orgFallback = value.split(';')[0].trim();
+      } else if (propName === 'TEL') {
+        const cleaned = value.replace(/^tel:/i, '').trim();
+        if (cleaned.replace(/[^\d]/g, '').length >= 6) {
+          phones.push(cleaned);
+        }
+      } else if (propName === 'EMAIL') {
+        const email = value.replace(/^mailto:/i, '').trim().toLowerCase();
+        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          emails.push(email);
+        }
+      }
+    }
+
+    const name = fn || nFallback || orgFallback;
+    const primaryEmail = emails[0];
+
+    const pushRow = (phone: string, email?: string) => {
+      const digits = phone.replace(/[^\d]/g, '');
+      const key = digits.length >= 6 ? `p:${digits.slice(-9)}` : `e:${(email || '').toLowerCase()}`;
+      if (!key || key === 'e:' || seen.has(key)) return;
+      seen.add(key);
+      results.push({
+        name: name || phone || (email ? email.split('@')[0] : 'Contact'),
+        phone,
+        email,
+      });
+    };
+
+    if (phones.length > 0) {
+      phones.forEach((p, idx) => pushRow(p, idx === 0 ? primaryEmail : undefined));
+      emails.slice(1).forEach((em) => pushRow('', em));
+    } else if (emails.length > 0) {
+      emails.forEach((em) => pushRow('', em));
+    }
+  }
+
   return results;
+}
+
+function parseCsvLine(line: string): string[] {
+  const cols: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"' && inQuotes && line[i + 1] === '"') {
+      cur += '"';
+      i++;
+    } else if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      cols.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cols.push(cur.trim());
+  return cols;
+}
+
+function parseContactsCsv(rawText: string): ParsedContactRow[] {
+  const lines = rawText.replace(/\r\n/g, '\n').split('\n').filter((l) => l.trim());
+  if (lines.length < 2) return [];
+  const header = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+  const findIdx = (patterns: RegExp[]) => header.findIndex((h) => patterns.some((rx) => rx.test(h)));
+  const nameIdx = findIdx([/^name$/, /display name/, /full name/, /given name/, /first name/]);
+  const lastNameIdx = findIdx([/family name/, /last name/]);
+  const phoneIdx = findIdx([/phone/, /mobile/, /tel/]);
+  const emailIdx = findIdx([/e-?mail/]);
+
+  const rows: ParsedContactRow[] = [];
+  for (const line of lines.slice(1)) {
+    const cols = parseCsvLine(line);
+    const first = nameIdx >= 0 ? cols[nameIdx] || '' : '';
+    const last = lastNameIdx >= 0 && lastNameIdx !== nameIdx ? cols[lastNameIdx] || '' : '';
+    const name = `${first} ${last}`.trim();
+    const phone = phoneIdx >= 0 ? (cols[phoneIdx] || '').trim() : '';
+    const email = emailIdx >= 0 ? (cols[emailIdx] || '').trim().toLowerCase() : '';
+    const hasPhone = phone.replace(/[^\d]/g, '').length >= 6;
+    const hasEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    if (!hasPhone && !hasEmail) continue;
+    rows.push({
+      name: name || phone || email.split('@')[0],
+      phone: hasPhone ? phone : '',
+      email: hasEmail ? email : undefined,
+    });
+  }
+  return rows;
+}
+
+function parseQuickPasteContacts(rawText: string): ParsedContactRow[] {
+  if (/BEGIN:VCARD/i.test(rawText)) {
+    return parseVCard(rawText);
+  }
+  const rows: ParsedContactRow[] = [];
+  for (const rawLine of rawText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const emailMatch = line.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+    const phoneMatch = line.match(/\+?\d[\d\s().-]{5,}\d/);
+    const email = emailMatch ? emailMatch[0].toLowerCase() : undefined;
+    const phone = phoneMatch ? phoneMatch[0].trim() : '';
+    if (!phone && !email) continue;
+    const stripped = line
+      .replace(emailMatch?.[0] || '', '')
+      .replace(phoneMatch?.[0] || '', '')
+      .replace(/[,;:\-|/]+/g, ' ')
+      .trim();
+    rows.push({
+      name: stripped || phone || (email ? email.split('@')[0] : 'Contact'),
+      phone,
+      email,
+    });
+  }
+  return rows;
 }
 
 export function ContactsSyncModal({
@@ -134,6 +298,18 @@ export function ContactsSyncModal({
   const [invitingId, setInvitingId] = useState<string | null>(null);
   const [addingUserId, setAddingUserId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<'active' | 'general' | null>(null);
+
+  // Sync tab UX state (iPhone guide, filter, search, quick paste)
+  const [syncFilter, setSyncFilter] = useState<'all' | 'registered' | 'unregistered'>('all');
+  const [syncSearch, setSyncSearch] = useState('');
+  const [showIosGuide, setShowIosGuide] = useState(
+    () => typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent)
+  );
+  const [showQuickPaste, setShowQuickPaste] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const isIOS = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const hasNativePicker =
+    typeof navigator !== 'undefined' && Boolean((navigator as ContactPickerNavigator).contacts?.select);
 
   const generalInviteUrl = useMemo(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -282,18 +458,29 @@ export function ContactsSyncModal({
   const handleDevicePickerSync = async () => {
     const nav = navigator as ContactPickerNavigator;
     if (!nav.contacts?.select) {
-      onToast('Phone Contact Picker is supported on Android/mobile browsers. Use .vcf import or add contacts manually.');
+      setShowIosGuide(true);
+      onToast(
+        isIOS
+          ? 'On iPhone Safari, tap "Import iPhone Contacts (.vcf)" below to sync your full contact list.'
+          : 'Phone Contact Picker is unavailable in this browser. Use "Import .vcf / .csv" or Quick Paste.'
+      );
       return;
     }
     try {
-      const picked = await nav.contacts.select(['name', 'tel'], { multiple: true });
-      const rows: Array<{ name: string; phone: string }> = [];
+      const picked = await nav.contacts.select(['name', 'tel', 'email'], { multiple: true });
+      const rows: ParsedContactRow[] = [];
       for (const c of picked) {
         const name = c.name?.[0] || '';
-        for (const tel of c.tel || []) {
-          if (tel.replace(/[^\d]/g, '').length >= 6) {
-            rows.push({ name: name || tel, phone: tel });
-          }
+        const primaryEmail = c.email?.[0]?.trim().toLowerCase();
+        const tels = c.tel || [];
+        if (tels.length > 0) {
+          tels.forEach((tel, idx) => {
+            if (tel.replace(/[^\d]/g, '').length >= 6) {
+              rows.push({ name: name || tel, phone: tel, email: idx === 0 ? primaryEmail : undefined });
+            }
+          });
+        } else if (primaryEmail) {
+          rows.push({ name: name || primaryEmail.split('@')[0], phone: '', email: primaryEmail });
         }
       }
       await submitContactsBatch(rows);
@@ -305,10 +492,30 @@ export function ContactsSyncModal({
   const handleVcfImport = async (file: File) => {
     try {
       const text = await file.text();
-      await submitContactsBatch(parseVCard(text));
+      const lowerName = file.name.toLowerCase();
+      const rows =
+        lowerName.endsWith('.csv') || (!/BEGIN:VCARD/i.test(text) && text.includes(','))
+          ? parseContactsCsv(text)
+          : parseVCard(text);
+      if (rows.length === 0) {
+        onToast('No phone numbers or emails were found in that file. Export a .vcf vCard from iPhone Contacts or iCloud.');
+        return;
+      }
+      await submitContactsBatch(rows);
     } catch {
-      onToast('Could not read vCard file.');
+      onToast('Could not read contact file.');
     }
+  };
+
+  const handleQuickPasteSync = async () => {
+    const rows = parseQuickPasteContacts(pasteText);
+    if (rows.length === 0) {
+      onToast('Paste lines with a phone number or email (e.g., "Ali, +234 810 963 5087") or raw vCard text.');
+      return;
+    }
+    await submitContactsBatch(rows);
+    setPasteText('');
+    setShowQuickPaste(false);
   };
 
   const handleSendInvite = async (payload: { phone?: string; email?: string; name?: string; id?: string }) => {
@@ -879,24 +1086,39 @@ export function ContactsSyncModal({
             </div>
           )}
 
-          {tab === 'sync' && (
-            <div className="space-y-5">
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  disabled={syncing}
-                  onClick={() => void handleDevicePickerSync()}
-                  className="h-12 px-3 rounded-xl accent-gradient-bg text-white text-xs font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 cursor-pointer"
-                >
-                  {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Smartphone className="w-4 h-4" />}
-                  <span>Sync Phone Book</span>
-                </button>
-                <label className="h-12 px-3 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center justify-center gap-2 hover:border-[var(--border-strong)] cursor-pointer">
-                  <Upload className="w-4 h-4" />
-                  <span>Import .vcf</span>
+          {tab === 'sync' && (() => {
+            const q = syncSearch.trim().toLowerCase();
+            const filteredMatched = matched.filter((entry) => {
+              if (!q) return true;
+              const u = entry.matchedUser!;
+              return (
+                u.name.toLowerCase().includes(q) ||
+                entry.name.toLowerCase().includes(q) ||
+                (entry.phone || '').toLowerCase().includes(q) ||
+                (entry.email || '').toLowerCase().includes(q)
+              );
+            });
+            const filteredUnreg = unregistered.filter((entry) => {
+              if (!q) return true;
+              return (
+                entry.name.toLowerCase().includes(q) ||
+                (entry.phone || '').toLowerCase().includes(q) ||
+                (entry.email || '').toLowerCase().includes(q)
+              );
+            });
+            const showRegistered = syncFilter === 'all' || syncFilter === 'registered';
+            const showUnregistered = syncFilter === 'all' || syncFilter === 'unregistered';
+
+            return (
+            <div className="space-y-4">
+              {/* Primary Sync Actions */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="h-12 px-4 rounded-xl accent-gradient-bg text-white text-xs font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer whitespace-nowrap">
+                  {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                  <span>Import iPhone Contacts (.vcf / .csv)</span>
                   <input
                     type="file"
-                    accept=".vcf,text/vcard"
+                    accept=".vcf,.vcard,.csv,text/vcard,text/x-vcard,text/csv"
                     className="sr-only"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -905,143 +1127,270 @@ export function ContactsSyncModal({
                     }}
                   />
                 </label>
+
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={() => void handleDevicePickerSync()}
+                  className="h-12 px-3 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center justify-center gap-2 hover:border-[var(--border-strong)] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  <Smartphone className="w-4 h-4 text-[var(--accent-blue)]" />
+                  <span>{hasNativePicker ? 'Pick from Phone Book' : 'Phone Book Picker'}</span>
+                </button>
+              </div>
+
+              {/* Helper Row: iPhone Instructions + Quick Paste */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <button
+                  type="button"
+                  onClick={() => setShowIosGuide((v) => !v)}
+                  className="text-xs font-medium text-[var(--accent-blue)] inline-flex items-center gap-1 cursor-pointer hover:underline"
+                >
+                  <span>How to export contacts from iPhone</span>
+                  {showIosGuide ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickPaste((v) => !v)}
+                  className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>{showQuickPaste ? 'Hide Quick Paste' : 'Quick Paste'}</span>
+                </button>
+              </div>
+
+              {showIosGuide && (
+                <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] space-y-1.5 leading-relaxed">
+                  <p className="font-semibold text-[var(--text-primary)]">Syncing your iPhone contacts</p>
+                  <p>1. Open the <span className="font-medium text-[var(--text-primary)]">Contacts</span> app on your iPhone, tap <span className="font-medium text-[var(--text-primary)]">Lists</span>, press and hold <span className="font-medium text-[var(--text-primary)]">All Contacts</span>, then choose <span className="font-medium text-[var(--text-primary)]">Export</span> and save the <span className="font-mono">.vcf</span> file to Files.</p>
+                  <p>2. (Or on <span className="font-medium text-[var(--text-primary)]">iCloud.com</span> → Contacts → Select All → Export vCard.)</p>
+                  <p>3. Tap <span className="font-medium text-[var(--text-primary)]">Import iPhone Contacts (.vcf / .csv)</span> above and choose that file. We immediately show who is registered in interactive and who is not registered yet.</p>
+                </div>
+              )}
+
+              {showQuickPaste && (
+                <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2.5">
+                  <textarea
+                    rows={4}
+                    value={pasteText}
+                    onChange={(e) => setPasteText(e.target.value)}
+                    placeholder={'Paste contacts (one per line) or vCard text:\nAmina Bello, +234 803 123 4567\nYusuf Musa, yusuf@example.com'}
+                    className="w-full p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPasteText('');
+                        setShowQuickPaste(false);
+                      }}
+                      className="h-9 px-3 rounded-xl text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncing || !pasteText.trim()}
+                      onClick={() => void handleQuickPasteSync()}
+                      className="h-9 px-4 rounded-xl accent-gradient-bg text-white text-xs font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      Sync Pasted Contacts
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Summary & Status Filter */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)]">
+                    {([
+                      ['all', `All (${matched.length + unregistered.length})`],
+                      ['registered', `Registered (${matched.length})`],
+                      ['unregistered', `Not Registered (${unregistered.length})`],
+                    ] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setSyncFilter(key)}
+                        className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          syncFilter === key
+                            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadData()}
+                    className="text-[11px] font-medium text-[var(--accent-blue)] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                {matched.length + unregistered.length > 0 && (
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={syncSearch}
+                      onChange={(e) => setSyncSearch(e.target.value)}
+                      placeholder="Filter synced contacts by name, phone, or email…"
+                      className="w-full h-9 pl-9 pr-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+                    />
+                  </div>
+                )}
               </div>
 
               {loading ? (
                 <div className="py-8 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Matching phone numbers…</span>
+                  <span>Matching phone numbers and emails…</span>
                 </div>
               ) : (
                 <>
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                        Registered on interactive ({matched.length})
+                  {showRegistered && (
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--accent-green)] mb-2">
+                        Registered in interactive ({filteredMatched.length})
                       </h4>
-                      <button
-                        type="button"
-                        onClick={() => void loadData()}
-                        className="text-[11px] font-medium text-[var(--accent-blue)] inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                        <span>Refresh</span>
-                      </button>
+                      {filteredMatched.length === 0 ? (
+                        <p className="text-xs text-[var(--text-muted)] py-3 px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
+                          {matched.length === 0
+                            ? 'Import your iPhone contacts (.vcf) to automatically detect who is already registered in interactive.'
+                            : 'No registered contacts match your search.'}
+                        </p>
+                      ) : (
+                        <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
+                          {filteredMatched.map((entry) => {
+                            const u = entry.matchedUser!;
+                            const rel = relLabel(u.gender || entry.relationship);
+                            const displayName = formatFriendDisplayName(u.name, u.gender || entry.relationship);
+                            return (
+                              <div key={entry.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onViewProfile?.(u)}
+                                  className="flex items-center gap-3 min-w-0 flex-1 text-left hover:opacity-85 transition-opacity cursor-pointer"
+                                >
+                                  <Avatar name={u.name} src={u.avatarUrl} size={40} online={Boolean(u.online)} />
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                                      {displayName}
+                                    </p>
+                                    <p className="text-[11px] truncate mt-0.5">
+                                      <span className="font-semibold text-[var(--accent-green)]">Registered in interactive</span>
+                                      {rel && (
+                                        <span className="text-[var(--text-muted)]"> · {rel}</span>
+                                      )}
+                                      {(entry.phone || entry.email) && (
+                                        <span className="font-mono text-[var(--text-muted)]"> · {[entry.phone, entry.email].filter(Boolean).join(' · ')}</span>
+                                      )}
+                                    </p>
+                                  </div>
+                                </button>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => onMessageUser(u)}
+                                    aria-label={`Message ${u.name}`}
+                                    className="w-9 h-9 rounded-xl bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] flex items-center justify-center cursor-pointer"
+                                  >
+                                    <MessageSquare className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onCallUser(u, 'voice')}
+                                    aria-label={`Voice call ${u.name}`}
+                                    className="w-9 h-9 rounded-xl bg-[var(--accent-green-soft)] text-[var(--accent-green)] flex items-center justify-center cursor-pointer"
+                                  >
+                                    <Phone className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onCallUser(u, 'video')}
+                                    aria-label={`Video call ${u.name}`}
+                                    className="w-9 h-9 rounded-xl bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] flex items-center justify-center cursor-pointer"
+                                  >
+                                    <Video className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                    {matched.length === 0 ? (
-                      <p className="text-xs text-[var(--text-muted)] py-3 px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
-                        Sync your phone book or import a .vcf file to connect with people already on interactive.
-                      </p>
-                    ) : (
-                      <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
-                        {matched.map((entry) => {
-                          const u = entry.matchedUser!;
-                          const rel = relLabel(u.gender || entry.relationship);
-                          const displayName = formatFriendDisplayName(u.name, u.gender || entry.relationship);
-                          return (
+                  )}
+
+                  {showUnregistered && (
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] mb-2">
+                        Not registered in interactive ({filteredUnreg.length})
+                      </h4>
+                      {filteredUnreg.length === 0 ? (
+                        <p className="text-xs text-[var(--text-muted)] py-3 px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
+                          {unregistered.length === 0
+                            ? 'Contacts from your phone who have not registered yet will appear here with a one-tap invite.'
+                            : 'No unregistered contacts match your search.'}
+                        </p>
+                      ) : (
+                        <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
+                          {filteredUnreg.map((entry) => (
                             <div key={entry.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
-                              <button
-                                type="button"
-                                onClick={() => onViewProfile?.(u)}
-                                className="flex items-center gap-3 min-w-0 flex-1 text-left hover:opacity-85 transition-opacity cursor-pointer"
-                              >
-                                <Avatar name={u.name} src={u.avatarUrl} size={40} online={Boolean(u.online)} />
+                              <div className="flex items-center gap-3 min-w-0">
+                                <Avatar name={entry.name} size={40} />
                                 <div className="min-w-0">
-                                  <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                                    {displayName}
-                                    {rel && (
-                                      <span className="text-[11px] font-medium text-[var(--accent-green)]"> · {rel}</span>
+                                  <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{entry.name}</p>
+                                  <p className="text-[11px] truncate mt-0.5">
+                                    <span className="font-medium text-[var(--text-secondary)]">
+                                      Not registered in interactive
+                                    </span>
+                                    {(entry.phone || entry.email) && (
+                                      <span className="font-mono text-[var(--text-muted)]"> · {[entry.phone, entry.email].filter(Boolean).join(' · ')}</span>
+                                    )}
+                                    {entry.inviteSentAt && (
+                                      <span className="text-[var(--accent-blue)]"> · Invited</span>
                                     )}
                                   </p>
-                                  <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-                                    {[entry.phone, entry.email].filter(Boolean).join(' · ')}
-                                  </p>
                                 </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={invitingId === entry.id}
+                                onClick={() =>
+                                  void handleSendInvite({
+                                    id: entry.id,
+                                    phone: entry.phone,
+                                    email: entry.email,
+                                    name: entry.name,
+                                  })
+                                }
+                                className="h-9 px-3 rounded-xl bg-[var(--accent-green-soft)] text-[var(--accent-green)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                              >
+                                {invitingId === entry.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Send className="w-3.5 h-3.5" />
+                                )}
+                                <span>{entry.inviteSentAt ? 'Resend' : 'Invite'}</span>
                               </button>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => onMessageUser(u)}
-                                  aria-label={`Message ${u.name}`}
-                                  className="w-9 h-9 rounded-xl bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] flex items-center justify-center cursor-pointer"
-                                >
-                                  <MessageSquare className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onCallUser(u, 'voice')}
-                                  aria-label={`Voice call ${u.name}`}
-                                  className="w-9 h-9 rounded-xl bg-[var(--accent-green-soft)] text-[var(--accent-green)] flex items-center justify-center cursor-pointer"
-                                >
-                                  <Phone className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onCallUser(u, 'video')}
-                                  aria-label={`Video call ${u.name}`}
-                                  className="w-9 h-9 rounded-xl bg-[var(--accent-blue-soft)] text-[var(--accent-blue)] flex items-center justify-center cursor-pointer"
-                                >
-                                  <Video className="w-4 h-4" />
-                                </button>
-                              </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  <div>
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] mb-2">
-                      Not registered yet ({unregistered.length})
-                    </h4>
-                    {unregistered.length === 0 ? (
-                      <p className="text-xs text-[var(--text-muted)] py-3 px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
-                        Unregistered numbers or emails will appear here with a one-tap registration invite link.
-                      </p>
-                    ) : (
-                      <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
-                        {unregistered.map((entry) => (
-                          <div key={entry.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <Avatar name={entry.name} size={40} />
-                              <div className="min-w-0">
-                                <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{entry.name}</p>
-                                <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-                                  {[entry.phone, entry.email].filter(Boolean).join(' · ')}
-                                  {entry.inviteSentAt ? ' · Invited' : ''}
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={invitingId === entry.id}
-                              onClick={() =>
-                                void handleSendInvite({
-                                  id: entry.id,
-                                  phone: entry.phone,
-                                  email: entry.email,
-                                  name: entry.name,
-                                })
-                              }
-                              className="h-9 px-3 rounded-xl bg-[var(--accent-green-soft)] text-[var(--accent-green)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                            >
-                              {invitingId === entry.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Send className="w-3.5 h-3.5" />
-                              )}
-                              <span>{entry.inviteSentAt ? 'Resend' : 'Invite'}</span>
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
             </div>
-          )}
+            );
+          })()}
 
           {tab === 'invite' && (
             <div className="space-y-5">
