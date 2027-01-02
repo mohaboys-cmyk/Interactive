@@ -170,7 +170,7 @@ export function ContactsSyncModal({
       if (res.matchedUser) {
         onToast(`Added ${res.matchedUser.name} as a ${addedLabel}!`);
       } else if (res.entry && res.inviteUrl) {
-        const message = `${currentUser.name} invited you to chat, call, join Ummah Lounge, and share media securely on interactive. Register now: ${res.inviteUrl}`;
+        const message = `${currentUser.name} invited you to chat, call, join Interactions, and share media securely on interactive. Register now: ${res.inviteUrl}`;
         const phone = res.entry.phone;
         const email = res.entry.email;
         setActiveInvite({
@@ -824,7 +824,7 @@ export function ContactsSyncModal({
                     onClick={() =>
                       void handleShare(
                         'Join interactive',
-                        `${currentUser.name} invited you to join interactive — encrypted messaging, calls, and Ummah Lounge: ${generalInviteUrl}`,
+                        `${currentUser.name} invited you to join interactive — encrypted messaging, calls, and Interactions: ${generalInviteUrl}`,
                         generalInviteUrl,
                         'general'
                       )

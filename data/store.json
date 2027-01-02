@@ -182,32 +182,6 @@
   ],
   "conversations": [
     {
-      "id": "grp_global_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-      "type": "group",
-      "title": "Ummah Lounge",
-      "description": "Real-time Islamic discussion open to signed-in members. For private 1-on-1 chat, add someone as a Brother or Sister first.",
-      "avatarUrl": "/src/assets/images/media_office_collab_1798797579682.jpg",
-      "memberIds": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_kenji",
-        "u_amara",
-        "u_sofia",
-        "u_lukas"
-      ],
-      "maxMembers": 500,
-      "adminIds": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_amara"
-      ],
-      "disappearing": "off",
-      "encrypted": true,
-      "autoTranslate": true,
-      "defaultTargetLang": "en",
-      "createdAt": 1798540340983,
-      "updatedAt": 1798799420983,
-      "pinned": true
-    },
-    {
       "id": "dm_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_kenji",
       "type": "direct",
       "title": "Kenji Tanaka",
@@ -269,92 +243,6 @@
     }
   ],
   "messages": [
-    {
-      "id": "m_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_1",
-      "conversationId": "grp_global_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-      "senderId": "u_amara",
-      "senderName": "Amara Okafor",
-      "senderAvatar": "/src/assets/images/avatar_amara_1798797580499.jpg",
-      "type": "text",
-      "text": "Welcome to Ummah Lounge! Real-time Islamic discussion open to signed-in members. Group chats support 3 to 500 members. For private 1-on-1 chat, add someone as a Brother or Sister first.",
-      "originalLang": "en",
-      "encrypted": true,
-      "createdAt": 1798795640983,
-      "readBy": [
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "u_amara",
-        "u_kenji"
-      ]
-    },
-    {
-      "id": "m_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_2",
-      "conversationId": "grp_global_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-      "senderId": "u_sofia",
-      "senderName": "Sofia Mendes",
-      "senderAvatar": "/src/assets/images/avatar_sofia_1798797580817.jpg",
-      "type": "image",
-      "text": "Olá equipe! Acabei de enviar as fotos do nosso espaço de trabalho costeiro. Podemos fazer a chamada de vídeo com compartilhamento de tela em 15 minutos?",
-      "originalLang": "pt",
-      "encrypted": true,
-      "attachment": {
-        "id": "att_seed_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_studio",
-        "name": "coastal-studio-session.jpg",
-        "mimeType": "image/jpeg",
-        "size": 1840220,
-        "url": "/src/assets/images/media_office_collab_1798797579682.jpg",
-        "uploadedAt": 1798796740983,
-        "senderId": "u_sofia",
-        "conversationId": "grp_global_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-        "encrypted": true
-      },
-      "createdAt": 1798796740983,
-      "readBy": [
-        "u_sofia",
-        "u_amara",
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2"
-      ]
-    },
-    {
-      "id": "m_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_3",
-      "conversationId": "grp_global_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-      "senderId": "u_lukas",
-      "senderName": "Lukas Weber",
-      "senderAvatar": "/src/assets/images/avatar_lukas_1798797580889.jpg",
-      "type": "text",
-      "text": "Perfekt! Die neue Ende-zu-Ende-Verschlüsselung ist auf macOS, Windows, iOS und Android synchronisiert. Klickt einfach auf Übersetzen, wenn ihr es auf eurer Sprache lesen möchtet.",
-      "originalLang": "de",
-      "encrypted": true,
-      "createdAt": 1798798340983,
-      "readBy": [
-        "u_lukas",
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2"
-      ]
-    },
-    {
-      "id": "m_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_4",
-      "conversationId": "grp_global_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2",
-      "senderId": "u_kenji",
-      "senderName": "Kenji Tanaka",
-      "senderAvatar": "/src/assets/images/avatar_kenji_1798797578742.jpg",
-      "type": "location",
-      "text": "Sharing my live studio location in Shibuya for the handoff meetup.",
-      "originalLang": "en",
-      "encrypted": true,
-      "location": {
-        "lat": 35.6595,
-        "lng": 139.7004,
-        "accuracy": 12,
-        "label": "Shibuya Crossing Studio, Tokyo",
-        "isLive": true,
-        "liveUntil": 1798813940983,
-        "updatedAt": 1798799420983
-      },
-      "createdAt": 1798799420983,
-      "readBy": [
-        "u_kenji",
-        "fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2"
-      ]
-    },
     {
       "id": "m_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_k1",
       "conversationId": "dm_fb_ktBheFinJ5fCBSoBgCJVuPTpdYU2_kenji",
@@ -430,7 +318,7 @@
       "userName": "Kenji Tanaka",
       "userAvatar": "/src/assets/images/avatar_kenji_1798797578742.jpg",
       "type": "text",
-      "text": "Morning sync from Tokyo ☕ Testing real-time encrypted group calls on interactive!",
+      "text": "Morning sync from Tokyo ☕ Testing real-time encrypted interaction calls on interactive!",
       "bgGradient": "linear-gradient(155deg, #047857 0%, #0d9488 48%, #0369a1 100%)",
       "fontStyle": "display",
       "createdAt": 1798792933237,

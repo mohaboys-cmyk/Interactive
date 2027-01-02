@@ -80,7 +80,7 @@ export function ChatInfoDrawer({
           <h4 className="mt-3 font-display text-lg font-bold text-[var(--text-primary)]">{conversation.title}</h4>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
             {conversation.type === 'group'
-              ? `${conversation.memberIds.length} / ${conversation.maxMembers} members · Group`
+              ? `${conversation.memberIds.length} / ${conversation.maxMembers} members · Interaction`
               : 'Personal conversation'}
           </p>
           {conversation.description && (

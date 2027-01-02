@@ -48,7 +48,7 @@ export function NewChatModal({
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div
         role="dialog"
-        aria-label="Start new chat or group"
+        aria-label="Start new chat or interaction"
         className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl overflow-hidden max-h-[90vh] flex flex-col"
       >
         <div className="w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto mt-3 sm:hidden" />
@@ -89,7 +89,7 @@ export function NewChatModal({
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              <span>Group (3–500)</span>
+              <span>Interactions (2–500)</span>
             </button>
           </div>
 
@@ -99,7 +99,7 @@ export function NewChatModal({
                 type="text"
                 value={groupTitle}
                 onChange={(e) => setGroupTitle(e.target.value)}
-                placeholder="Group name (e.g., Ummah Study Circle)"
+                placeholder="Interaction name (e.g., Team Sync)"
                 className="w-full h-10 px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/40"
               />
               <div className="flex gap-2">
@@ -181,15 +181,15 @@ export function NewChatModal({
               <span className="block text-xs text-[var(--text-muted)] tabular-nums">
                 {selectedIds.length + 1} / 500 members
               </span>
-              {selectedIds.length < 2 && (
+              {selectedIds.length < 1 && (
                 <span className="block text-[11px] text-amber-600 dark:text-amber-400">
-                  Select {2 - selectedIds.length} more member{2 - selectedIds.length === 1 ? '' : 's'} (min 3 total)
+                  Select at least 1 more member (min 2 total)
                 </span>
               )}
             </div>
             <button
               type="button"
-              disabled={!groupTitle.trim() || selectedIds.length < 2}
+              disabled={!groupTitle.trim() || selectedIds.length < 1}
               onClick={() =>
                 onCreateGroup({
                   title: groupTitle.trim(),
@@ -200,7 +200,7 @@ export function NewChatModal({
               }
               className="h-10 px-5 rounded-xl accent-gradient-bg text-white text-sm font-semibold hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
-              Create Group
+              Create Interaction
             </button>
           </div>
         )}

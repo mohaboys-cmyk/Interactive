@@ -861,9 +861,9 @@ export default function App() {
       setActiveConvId(res.conversation.id);
       setSection('chats');
       setMobileShowThread(true);
-      showToast(`Created encrypted group "${payload.title}" in Ummah Lounge (3–500 members).`);
+      showToast(`Created encrypted interaction "${payload.title}" in Interactions (2–500 members).`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not create group.');
+      showToast(err instanceof Error ? err.message : 'Could not create interaction.');
     }
   };
 
@@ -1094,8 +1094,8 @@ export default function App() {
   const desktopNavItems: Array<{ id: NavSection; label: string; icon: typeof MessageSquare; badge?: number }> = [
     { id: 'updates', label: 'Updates', icon: CircleDashed, badge: unviewedStoriesCount },
     { id: 'calls', label: 'Calls', icon: Phone },
-    { id: 'groups', label: 'Ummah Lounge', icon: Users },
-    { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnread },
+    { id: 'groups', label: 'Interactions', icon: Users },
+    { id: 'chats', label: 'Interact', icon: MessageSquare, badge: totalUnread },
     { id: 'vault', label: 'Vault', icon: Cloud },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
@@ -1103,8 +1103,8 @@ export default function App() {
   const mobileNavItems: Array<{ id: NavSection; label: string; icon: typeof MessageSquare; badge?: number; isAvatar?: boolean }> = [
     { id: 'updates', label: 'Updates', icon: CircleDashed, badge: unviewedStoriesCount },
     { id: 'calls', label: 'Calls', icon: Phone },
-    { id: 'groups', label: 'Ummah Lounge', icon: Users },
-    { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnread },
+    { id: 'groups', label: 'Interactions', icon: Users },
+    { id: 'chats', label: 'Interact', icon: MessageSquare, badge: totalUnread },
     { id: 'you', label: 'You', icon: Settings, isAvatar: true },
   ];
 
@@ -1249,7 +1249,7 @@ export default function App() {
                   {([
                     ['all', 'All'],
                     ['direct', 'Direct'],
-                    ['group', 'Groups'],
+                    ['group', 'Interactions'],
                   ] as const).map(([key, label]) => (
                     <button
                       key={key}
@@ -1284,7 +1284,7 @@ export default function App() {
                   <div className="py-14 px-4 text-center">
                     <p className="text-sm font-medium text-[var(--text-primary)]">No conversations yet</p>
                     <p className="text-xs text-[var(--text-muted)] mt-1">
-                      Tap New to message a contact or start a group in Ummah Lounge (3–500 members).
+                      Tap New to message a contact or start an interaction (2–500 members).
                     </p>
                   </div>
                 ) : (
@@ -1846,7 +1846,7 @@ export default function App() {
                     onClick={() => openNewChatModal('direct')}
                     className="mt-5 h-11 px-5 rounded-xl accent-gradient-bg text-white text-sm font-semibold cursor-pointer"
                   >
-                    Start new chat or group
+                    Start new chat or interaction
                   </button>
                 </div>
               )}
@@ -1988,10 +1988,10 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[var(--text-primary)]">
-                    Ummah Lounge
+                    Interactions
                   </h1>
                   <p className="mt-1 text-sm text-[var(--text-secondary)] max-w-2xl leading-relaxed">
-                    Real-time Islamic discussion open to signed-in members. For private 1-on-1 chat, add someone as a Brother or Sister first.
+                    Create and join end-to-end encrypted interactions with 2 to 500 members.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2012,7 +2012,7 @@ export default function App() {
                     className="h-10 px-4 rounded-xl accent-gradient-bg text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>Create Group</span>
+                    <span>Create Interaction</span>
                   </button>
                 </div>
               </div>
@@ -2020,9 +2020,9 @@ export default function App() {
               {groupConversations.length === 0 ? (
                 <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-12 text-center space-y-3">
                   <Users className="w-10 h-10 mx-auto text-[var(--accent-blue)]" />
-                  <h2 className="font-display text-base font-bold text-[var(--text-primary)]">No groups in Ummah Lounge yet</h2>
+                  <h2 className="font-display text-base font-bold text-[var(--text-primary)]">No interactions yet</h2>
                   <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
-                    Create an encrypted group chat with 3 to 500 members for real-time Islamic discussion.
+                    Create an encrypted interaction with 2 to 500 members to collaborate in real time.
                   </p>
                   <button
                     type="button"
@@ -2030,7 +2030,7 @@ export default function App() {
                     className="h-10 px-5 rounded-xl accent-gradient-bg text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>Create your first group</span>
+                    <span>Create your first interaction</span>
                   </button>
                 </div>
               ) : (
@@ -2045,7 +2045,7 @@ export default function App() {
                         <div className="min-w-0 flex-1">
                           <h3 className="text-[15px] font-bold text-[var(--text-primary)] truncate">{c.title}</h3>
                           <p className="text-xs text-[var(--text-muted)] mt-0.5 line-clamp-2">
-                            {c.description || 'End-to-end encrypted group conversation'}
+                            {c.description || 'End-to-end encrypted interaction'}
                           </p>
                           <p className="text-[11px] font-mono text-[var(--accent-green)] mt-1.5">
                             {c.memberIds.length} / {c.maxMembers} members

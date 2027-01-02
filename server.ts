@@ -348,7 +348,7 @@ function ensureSeedStories(target: Database): void {
       userName: 'Kenji Tanaka',
       userAvatar: '/src/assets/images/avatar_kenji_1798797578742.jpg',
       type: 'text',
-      text: 'Morning sync from Tokyo ☕ Testing real-time encrypted group calls on interactive!',
+      text: 'Morning sync from Tokyo ☕ Testing real-time encrypted interaction calls on interactive!',
       bgGradient: 'linear-gradient(155deg, #047857 0%, #0d9488 48%, #0369a1 100%)',
       fontStyle: 'display',
       createdAt: now - 3_600_000 * 2,
@@ -437,29 +437,11 @@ function provisionStarterConversationsForUser(user: StoredUser): void {
   const hasAny = db.conversations.some((c) => c.memberIds.includes(user.id));
   if (hasAny) return;
 
-  const groupId = `grp_global_${user.id}`;
   const dmKenjiId = `dm_${user.id}_kenji`;
   const dmAmaraId = `dm_${user.id}_amara`;
   const dmSofiaId = `dm_${user.id}_sofia`;
 
   const starterConvs: StoredConversation[] = [
-    {
-      id: groupId,
-      type: 'group',
-      title: 'Ummah Lounge',
-      description: 'Real-time Islamic discussion open to signed-in members. For private 1-on-1 chat, add someone as a Brother or Sister first.',
-      avatarUrl: '/src/assets/images/media_office_collab_1798797579682.jpg',
-      memberIds: [user.id, 'u_kenji', 'u_amara', 'u_sofia', 'u_lukas'],
-      maxMembers: 500,
-      adminIds: [user.id, 'u_amara'],
-      disappearing: 'off',
-      encrypted: true,
-      autoTranslate: true,
-      defaultTargetLang: user.language || 'en',
-      createdAt: now - 86_400_000 * 3,
-      updatedAt: now - 120_000,
-      pinned: true,
-    },
     {
       id: dmKenjiId,
       type: 'direct',
@@ -505,78 +487,6 @@ function provisionStarterConversationsForUser(user: StoredUser): void {
   ];
 
   const starterMessages: StoredMessage[] = [
-    {
-      id: `m_${user.id}_1`,
-      conversationId: groupId,
-      senderId: 'u_amara',
-      senderName: 'Amara Okafor',
-      senderAvatar: '/src/assets/images/avatar_amara_1798797580499.jpg',
-      type: 'text',
-      text: 'Welcome to Ummah Lounge! Real-time Islamic discussion open to signed-in members. Group chats support 3 to 500 members. For private 1-on-1 chat, add someone as a Brother or Sister first.',
-      originalLang: 'en',
-      encrypted: true,
-      createdAt: now - 3_900_000,
-      readBy: [user.id, 'u_amara', 'u_kenji'],
-    },
-    {
-      id: `m_${user.id}_2`,
-      conversationId: groupId,
-      senderId: 'u_sofia',
-      senderName: 'Sofia Mendes',
-      senderAvatar: '/src/assets/images/avatar_sofia_1798797580817.jpg',
-      type: 'image',
-      text: 'Olá equipe! Acabei de enviar as fotos do nosso espaço de trabalho costeiro. Podemos fazer a chamada de vídeo com compartilhamento de tela em 15 minutos?',
-      originalLang: 'pt',
-      encrypted: true,
-      attachment: {
-        id: `att_seed_${user.id}_studio`,
-        name: 'coastal-studio-session.jpg',
-        mimeType: 'image/jpeg',
-        size: 1_840_220,
-        url: '/src/assets/images/media_office_collab_1798797579682.jpg',
-        uploadedAt: now - 2_800_000,
-        senderId: 'u_sofia',
-        conversationId: groupId,
-        encrypted: true,
-      },
-      createdAt: now - 2_800_000,
-      readBy: ['u_sofia', 'u_amara'],
-    },
-    {
-      id: `m_${user.id}_3`,
-      conversationId: groupId,
-      senderId: 'u_lukas',
-      senderName: 'Lukas Weber',
-      senderAvatar: '/src/assets/images/avatar_lukas_1798797580889.jpg',
-      type: 'text',
-      text: 'Perfekt! Die neue Ende-zu-Ende-Verschlüsselung ist auf macOS, Windows, iOS und Android synchronisiert. Klickt einfach auf Übersetzen, wenn ihr es auf eurer Sprache lesen möchtet.',
-      originalLang: 'de',
-      encrypted: true,
-      createdAt: now - 1_200_000,
-      readBy: ['u_lukas'],
-    },
-    {
-      id: `m_${user.id}_4`,
-      conversationId: groupId,
-      senderId: 'u_kenji',
-      senderName: 'Kenji Tanaka',
-      senderAvatar: '/src/assets/images/avatar_kenji_1798797578742.jpg',
-      type: 'location',
-      text: 'Sharing my live studio location in Shibuya for the handoff meetup.',
-      originalLang: 'en',
-      encrypted: true,
-      location: {
-        lat: 35.6595,
-        lng: 139.7004,
-        accuracy: 12,
-        label: 'Shibuya Crossing Studio, Tokyo',
-        isLive: true,
-        liveUntil: now + 3_600_000 * 4,
-        updatedAt: now - 120_000,
-      },
-      createdAt: now - 120_000,
-      readBy: ['u_kenji'],
-    },
     {
       id: `m_${user.id}_k1`,
       conversationId: dmKenjiId,
@@ -1563,7 +1473,7 @@ app.post('/api/contacts/invite', requireAuth, (req: AuthedRequest, res: Response
   const phoneParam = hasValidPhone ? `&phone=${encodeURIComponent(phone)}` : '';
   const emailParam = hasValidEmail ? `&email=${encodeURIComponent(email)}` : '';
   const inviteUrl = `${baseOrigin}/?invite=${encodeURIComponent(entry.id)}${phoneParam}${emailParam}&ref=${encodeURIComponent(req.authUser!.name)}`;
-  const message = `${req.authUser!.name} invited you to chat, call, join Ummah Lounge, and share media securely on interactive. Register now: ${inviteUrl}`;
+  const message = `${req.authUser!.name} invited you to chat, call, join Interactions, and share media securely on interactive. Register now: ${inviteUrl}`;
   const subject = `${req.authUser!.name} invited you to interactive`;
   res.json({
     inviteUrl,
@@ -1747,13 +1657,13 @@ app.post('/api/conversations', requireAuth, (req: AuthedRequest, res: Response) 
     new Set([uid, ...(Array.isArray(memberIds) ? memberIds.map(String) : [])])
   );
 
-  if (convType === 'group' && uniqueMembers.length < 3) {
-    res.status(400).json({ error: 'Group chats in Ummah Lounge require at least 3 members (you plus at least 2 others).' });
+  if (convType === 'group' && uniqueMembers.length < 2) {
+    res.status(400).json({ error: 'Interactions require at least 2 members (you plus at least 1 other person).' });
     return;
   }
 
   if (convType === 'group' && uniqueMembers.length > 500) {
-    res.status(400).json({ error: 'Group chats in Ummah Lounge can have a maximum of 500 members.' });
+    res.status(400).json({ error: 'Interactions can have a maximum of 500 members.' });
     return;
   }
 
@@ -1774,13 +1684,13 @@ app.post('/api/conversations', requireAuth, (req: AuthedRequest, res: Response) 
   const conv: StoredConversation = {
     id: `${convType === 'group' ? 'grp' : 'dm'}_${crypto.randomBytes(6).toString('hex')}`,
     type: convType,
-    title: convType === 'group' ? String(title || 'New Group').trim().slice(0, 60) : String(title || 'Direct Chat'),
+    title: convType === 'group' ? String(title || 'New Interaction').trim().slice(0, 60) : String(title || 'Direct Chat'),
     description:
       convType === 'group'
-        ? String(description || 'Real-time Islamic discussion open to signed-in members. For private 1-on-1 chat, add someone as a Brother or Sister first.').slice(0, 240)
+        ? String(description || 'End-to-end encrypted interaction with 2 to 500 members.').slice(0, 240)
         : undefined,
     memberIds: uniqueMembers,
-    maxMembers: convType === 'group' ? Math.min(Math.max(Number(maxMembers) || 500, 3), 500) : 2,
+    maxMembers: convType === 'group' ? Math.min(Math.max(Number(maxMembers) || 500, 2), 500) : 2,
     adminIds: [uid],
     disappearing: (disappearing in DISAPPEARING_MS ? disappearing : 'off') as DisappearingOption,
     encrypted: true,
@@ -1799,7 +1709,7 @@ app.post('/api/conversations', requireAuth, (req: AuthedRequest, res: Response) 
       senderName: req.authUser!.name,
       senderAvatar: req.authUser!.avatarUrl,
       type: 'system',
-      text: `${req.authUser!.name} created "${conv.title}" in Ummah Lounge (up to ${conv.maxMembers} members, end-to-end encrypted).`,
+      text: `${req.authUser!.name} created "${conv.title}" in Interactions (up to ${conv.maxMembers} members, end-to-end encrypted).`,
       encrypted: true,
       createdAt: now,
       readBy: [uid],
@@ -1832,7 +1742,7 @@ app.patch('/api/conversations/:id', requireAuth, (req: AuthedRequest, res: Respo
     const merged = Array.from(new Set([...conv.memberIds, ...addMemberIds.map(String)]));
     const limit = Math.min(conv.maxMembers, 500);
     if (merged.length > limit) {
-      res.status(400).json({ error: `Group chats in Ummah Lounge have a maximum of ${limit} members.` });
+      res.status(400).json({ error: `Interactions have a maximum of ${limit} members.` });
       return;
     }
     conv.memberIds = merged;

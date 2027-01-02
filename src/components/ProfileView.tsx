@@ -389,7 +389,7 @@ export function ProfileView({
           <button type="button" onClick={onOpenNewGroup} className={cardRowClass}>
             <div className="flex items-center gap-3.5 min-w-0">
               <Users className="w-[21px] h-[21px] text-[var(--text-primary)] shrink-0" />
-              <span className="text-[15px] font-medium text-[var(--text-primary)]">New Group</span>
+              <span className="text-[15px] font-medium text-[var(--text-primary)]">New Interaction</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {groupCount > 0 && (

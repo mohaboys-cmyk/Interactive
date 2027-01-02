@@ -245,7 +245,7 @@ export function SettingsView({
                   <Bell className="w-3.5 h-3.5 text-[var(--accent-green)]" />
                   <span>Push notifications</span>
                 </p>
-                <p className="text-xs text-[var(--text-muted)]">Receive instant alerts for messages, group mentions &amp; calls.</p>
+                <p className="text-xs text-[var(--text-muted)]">Receive instant alerts for messages, interaction mentions &amp; calls.</p>
               </div>
               <button
                 type="button"

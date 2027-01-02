@@ -165,7 +165,7 @@ export function AuthScreen({
         </div>
 
         <div className="relative z-10 flex items-center gap-3 text-xs text-white/65">
-          <span>Groups of 3–500 members</span>
+          <span>Interactions of 2–500 members</span>
           <span aria-hidden="true">·</span>
           <span>Live location</span>
           <span aria-hidden="true">·</span>
